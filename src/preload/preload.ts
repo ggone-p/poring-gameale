@@ -1,4 +1,15 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
+import type { VariantPreview, VariantTarget } from '../shared/aiVariants'
+import type {
+  AiCharacterAsset,
+  AiChatAttachment,
+  AiChatQuotaInfo,
+  AiChatSession,
+  AiChatSettings,
+  AiChatSkill,
+  AiHarnessSendPayload,
+  AiHarnessSnapshot
+} from '../shared/aiChat'
 import type {
   AppConfig,
   AssetLibrary,
@@ -33,6 +44,40 @@ const api = {
   listAssets: (dir: string): Promise<Array<{ path: string; name: string }>> => ipcRenderer.invoke('files:list-assets', dir),
   syncSchema: (tableId?: string): Promise<SchemaSnapshot> => ipcRenderer.invoke('feishu:sync-schema', tableId),
   uploadOne: (request: UploadRequest): Promise<UploadResult> => ipcRenderer.invoke('upload:one', request),
+  aiVariantKeyStatus: (): Promise<boolean> => ipcRenderer.invoke('variants:key-status'),
+  setAiVariantKey: (key: string): Promise<void> => ipcRenderer.invoke('variants:set-key', key),
+  pickAiVariantSources: (): Promise<string[]> => ipcRenderer.invoke('variants:pick'),
+  generateAiVariant: (path: string, target: VariantTarget): Promise<VariantPreview> =>
+    ipcRenderer.invoke('variants:generate', path, target),
+  discardAiVariants: (ids: string[]): Promise<void> => ipcRenderer.invoke('variants:discard', ids),
+  saveAiVariant: (id: string, name: string, outputRoot: string, fromUpload: boolean): Promise<string> =>
+    ipcRenderer.invoke('variants:save', id, name, outputRoot, fromUpload),
+  aiChatGetSettings: (): Promise<AiChatSettings> => ipcRenderer.invoke('ai-chat:get-settings'),
+  aiChatSaveSettings: (patch: Partial<AiChatSettings>): Promise<AiChatSettings> =>
+    ipcRenderer.invoke('ai-chat:save-settings', patch),
+  aiChatSetKey: (key: string): Promise<void> => ipcRenderer.invoke('ai-chat:set-key', key),
+  aiChatQuota: (): Promise<AiChatQuotaInfo> => ipcRenderer.invoke('ai-chat:quota'),
+  aiChatGetState: (): Promise<AiHarnessSnapshot> => ipcRenderer.invoke('ai-chat:get-state'),
+  aiChatSendTurn: (payload: AiHarnessSendPayload): Promise<{ sessionId: string }> =>
+    ipcRenderer.invoke('ai-chat:send-turn', payload),
+  aiChatAbortSession: (sessionId: string): Promise<void> => ipcRenderer.invoke('ai-chat:abort-session', sessionId),
+  aiChatDeleteSession: (sessionId: string): Promise<void> => ipcRenderer.invoke('ai-chat:delete-session', sessionId),
+  aiChatPatchSession: (sessionId: string, patch: Partial<AiChatSession>): Promise<void> =>
+    ipcRenderer.invoke('ai-chat:patch-session', sessionId, patch),
+  aiChatLoadCustomSkills: (): Promise<AiChatSkill[]> => ipcRenderer.invoke('ai-chat:load-custom-skills'),
+  aiChatSaveCustomSkills: (skills: AiChatSkill[]): Promise<void> =>
+    ipcRenderer.invoke('ai-chat:save-custom-skills', skills),
+  aiChatListCharacters: (dir?: string): Promise<AiCharacterAsset[]> =>
+    ipcRenderer.invoke('ai-chat:list-characters', dir),
+  aiChatPickImages: (): Promise<AiChatAttachment[]> => ipcRenderer.invoke('ai-chat:pick-images'),
+  aiChatPickFiles: (): Promise<AiChatAttachment[]> => ipcRenderer.invoke('ai-chat:pick-files'),
+  aiChatInspectFiles: (paths: string[]): Promise<AiChatAttachment[]> =>
+    ipcRenderer.invoke('ai-chat:inspect-files', paths),
+  onAiChatHarnessSync: (callback: (snapshot: AiHarnessSnapshot) => void): (() => void) => {
+    const listener = (_event: IpcRendererEvent, snapshot: AiHarnessSnapshot): void => callback(snapshot)
+    ipcRenderer.on('ai-chat:harness-sync', listener)
+    return () => ipcRenderer.removeListener('ai-chat:harness-sync', listener)
+  },
   inspectCompressionImage: (path: string): Promise<CompressionInspectResult> =>
     ipcRenderer.invoke('compression:inspect', path),
   previewCompression: (request: CompressionPreviewRequest): Promise<CompressionPreviewResult> =>
@@ -84,7 +129,7 @@ const api = {
   collapse: (options?: { deferReveal?: boolean }): Promise<void> => ipcRenderer.invoke('window:collapse', options),
   revealCollapsed: (): Promise<void> => ipcRenderer.invoke('window:reveal-collapsed'),
   expand: (): Promise<void> => ipcRenderer.invoke('window:expand'),
-  setWindowMode: (mode: 'upload' | 'toolbox' | 'compression' | 'background-removal'): Promise<void> =>
+  setWindowMode: (mode: 'upload' | 'toolbox' | 'compression' | 'background-removal' | 'ai-chat'): Promise<void> =>
     ipcRenderer.invoke('window:set-mode', mode),
   getWindowPosition: (): Promise<{ x: number; y: number }> => ipcRenderer.invoke('window:get-position'),
   setWindowPosition: (x: number, y: number): Promise<void> => ipcRenderer.invoke('window:set-position', x, y),

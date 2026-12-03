@@ -18,10 +18,14 @@ import {
   GripVertical,
   Film,
   ImagePlus,
+  KeyRound,
+  LayoutGrid,
   ListChecks,
   Loader2,
   Maximize2,
+  MessageSquareText,
   Minimize2,
+  PanelLeft,
   Pause,
   Paintbrush,
   Play,
@@ -67,6 +71,17 @@ import type {
 } from '../../shared/types'
 import { defaultCompressionOptions, defaultOverlays } from '../../shared/types'
 import poringEatSoundUrl from './assets/poring-eat.mp3'
+import { AiVariants, useAiVariants } from './AiVariants'
+import { AiChat } from './AiChat'
+import { parseVariantName, type VariantSource } from '../../shared/aiVariants'
+import {
+  BUILTIN_AI_CHAT_PROJECTS,
+  BUILTIN_PROMPT_MODULES,
+  DEFAULT_AI_CHAT_SETTINGS,
+  type AiChatQuotaInfo,
+  type AiChatSettings,
+  type PromptModuleId
+} from '../../shared/aiChat'
 
 function loadFrames(glob: Record<string, string>): string[] {
   return Object.entries(glob)
@@ -145,7 +160,7 @@ type UpdateState = {
   percent: number
 }
 
-type ToolView = 'upload' | 'toolbox' | 'compression' | 'background-removal'
+type ToolView = 'upload' | 'toolbox' | 'compression' | 'background-removal' | 'ai-variants' | 'ai-chat'
 
 type CompressionItem = CompressionInspectResult & {
   id: string
@@ -209,9 +224,11 @@ function App(): JSX.Element {
   const [collapsed, setCollapsed] = useState(true)
   const [isCollapsing, setIsCollapsing] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [chatSidebarOpen, setChatSidebarOpen] = useState(true)
+  const [pluginMenuOpen, setPluginMenuOpen] = useState(false)
   const [toolView, setToolView] = useState<ToolView>(() => {
     const requested = import.meta.env.DEV ? import.meta.env.VITE_START_TOOL : ''
-    return requested === 'toolbox' || requested === 'compression' || requested === 'background-removal'
+    return requested === 'toolbox' || requested === 'compression' || requested === 'background-removal' || requested === 'ai-chat'
       ? requested
       : 'upload'
   })
@@ -220,6 +237,8 @@ function App(): JSX.Element {
   const [detailItemId, setDetailItemId] = useState<string>('')
   const [syncing, setSyncing] = useState(false)
   const [uploading, setUploading] = useState(false)
+  const [prepareVariants, setPrepareVariants] = useState(false)
+  const aiVariants = useAiVariants()
   const [updateStatus, setUpdateStatus] = useState('')
   const [updateState, setUpdateState] = useState<UpdateState>({ phase: 'idle', status: '', percent: 0 })
   const [videoPanel, setVideoPanel] = useState<VideoPanelState | null>(null)
@@ -253,7 +272,8 @@ function App(): JSX.Element {
   useEffect(() => {
     if (!import.meta.env.DEV) return
     const requested = import.meta.env.VITE_START_TOOL
-    if (requested === 'toolbox' || requested === 'compression' || requested === 'background-removal') {
+    if (requested === 'toolbox' || requested === 'compression' || requested === 'background-removal' || requested === 'ai-chat') {
+      setCollapsed(false)
       void window.assetUploader.setWindowMode(requested)
     }
   }, [])
@@ -494,12 +514,12 @@ function App(): JSX.Element {
   async function expandPanel(nextToolView: ToolView = 'upload'): Promise<void> {
     setToolView(nextToolView)
     setCollapsed(false)
-    await window.assetUploader.setWindowMode(nextToolView)
+    await window.assetUploader.setWindowMode(nextToolView === 'ai-variants' ? 'upload' : nextToolView)
   }
 
   async function switchToolView(nextToolView: ToolView): Promise<void> {
     setToolView(nextToolView)
-    await window.assetUploader.setWindowMode(nextToolView)
+    await window.assetUploader.setWindowMode(nextToolView === 'ai-variants' ? 'upload' : nextToolView)
   }
 
   async function collapsePanel(): Promise<void> {
@@ -806,7 +826,8 @@ function App(): JSX.Element {
   async function openToolbox(): Promise<void> {
     setSettingsOpen(false)
     setVideoPanel(null)
-    await expandPanel('toolbox')
+    setPluginMenuOpen(false)
+    await expandPanel('ai-chat')
   }
 
   async function pickCompressionImages(): Promise<void> {
@@ -1413,36 +1434,57 @@ function App(): JSX.Element {
     setConfig(effectiveConfig)
     setQueue(queueForUpload)
     setUploading(true)
-    await window.assetUploader.saveConfig({
-      ...effectiveConfig,
-      selections: effectiveConfig.selections
-    })
-    for (const item of queueForUpload) {
-      if (item.status === 'completed') continue
-      setQueue((current) =>
-        current.map((entry) => (entry.id === item.id ? { ...entry, status: 'creating-record', error: '' } : entry))
-      )
-      const result = await window.assetUploader.uploadOne({
-        item,
-        selections: item.selections,
-        overlays: item.overlays
+    const variantSources: VariantSource[] = []
+    try {
+      await window.assetUploader.saveConfig({
+        ...effectiveConfig,
+        selections: effectiveConfig.selections
       })
-      setQueue((current) =>
-        current.map((entry) =>
-          entry.id === item.id
-            ? {
-                ...entry,
-                status: result.status,
-                generatedName: result.generatedName,
-                recordId: result.recordId,
-                outputPath: result.outputPath,
-                error: result.error
-              }
-            : entry
+      for (const item of queueForUpload) {
+        if (item.status === 'completed') continue
+        setQueue((current) =>
+          current.map((entry) => (entry.id === item.id ? { ...entry, status: 'creating-record', error: '' } : entry))
         )
-      )
+        const result = await window.assetUploader.uploadOne({
+          item,
+          selections: item.selections,
+          overlays: item.overlays
+        }).catch((error) => ({
+          id: item.id, status: 'failed' as const, error: readableError(error),
+          generatedName: undefined, recordId: undefined, outputPath: undefined
+        }))
+        if (prepareVariants && result.status === 'completed' && result.outputPath) {
+          const name = result.generatedName ? `${result.generatedName}.jpg` : fileNameFromPath(result.outputPath)
+          const parsed = parseVariantName(name)
+          variantSources.push({
+            path: result.outputPath, name, fromUpload: true,
+            size: parsed?.size, language: parsed?.language || item.selections.language
+          })
+        }
+        setQueue((current) =>
+          current.map((entry) =>
+            entry.id === item.id
+              ? {
+                  ...entry,
+                  status: result.status,
+                  generatedName: result.generatedName,
+                  recordId: result.recordId,
+                  outputPath: result.outputPath,
+                  error: result.error
+                }
+              : entry
+          )
+        )
+      }
+    } catch (error) {
+      alert(readableError(error))
+    } finally {
+      setUploading(false)
     }
-    setUploading(false)
+    if (variantSources.length) {
+      aiVariants.addSources(variantSources)
+      await switchToolView('ai-variants')
+    }
   }
 
   if (!config) {
@@ -1551,11 +1593,21 @@ function App(): JSX.Element {
       className={`shell ${videoPanel ? 'video-shell' : ''} ${toolView !== 'upload' ? 'tool-shell' : ''} ${
         toolView === 'toolbox' ? 'toolbox-shell' : ''
       } ${toolView === 'compression' ? 'compression-shell' : ''} ${
-        ''
+        toolView === 'ai-chat' ? 'ai-chat-shell' : ''
       } ${isCollapsing ? 'is-minimizing' : ''}`}
+      onClick={() => {
+        if (pluginMenuOpen) setPluginMenuOpen(false)
+      }}
       onDragOver={(event) => event.preventDefault()}
       onDrop={(event) => {
         event.preventDefault()
+        if (toolView === 'ai-chat') {
+          return
+        }
+        if (toolView === 'ai-variants') {
+          aiVariants.addPaths(pathsFromDrop(event.dataTransfer.files))
+          return
+        }
         if (toolView === 'compression') {
           void addCompressionPaths(pathsFromDrop(event.dataTransfer.files))
           return
@@ -1581,12 +1633,23 @@ function App(): JSX.Element {
               <span>波利AI图助手</span>
             </div>
           </div>
+        ) : toolView === 'ai-chat' ? (
+          <div className="ag-title-left no-drag">
+            <button
+              className="icon-btn"
+              onClick={() => setChatSidebarOpen((v) => !v)}
+              title={chatSidebarOpen ? '收起会话栏' : '展开会话栏'}
+            >
+              <PanelLeft size={16} />
+            </button>
+            <span className="ag-title-text">波利 Agent</span>
+          </div>
         ) : toolView !== 'upload' ? (
           <div className={`tool-title ${toolView === 'compression' ? 'compression-title' : ''}`}>
             {toolView !== 'compression' && (
             <button
               className="icon-btn no-drag"
-              onClick={() => void switchToolView('upload')}
+              onClick={() => void switchToolView(toolView === 'ai-variants' ? 'toolbox' : 'ai-chat')}
               title="返回"
             >
               <ArrowLeft size={18} />
@@ -1595,6 +1658,7 @@ function App(): JSX.Element {
             <strong>
               {toolView === 'compression'
                 ? '图片压缩'
+                : toolView === 'ai-variants' ? 'AI 改版'
                 : shellToolView === 'background-removal'
                   ? '背景移除'
                   : '波利工具箱'}
@@ -1603,6 +1667,7 @@ function App(): JSX.Element {
               <strong>
                 {toolView === 'compression'
                   ? '图片压缩'
+                  : toolView === 'ai-variants' ? 'AI 改版'
                   : shellToolView === 'background-removal'
                     ? '背景移除 Demo'
                     : '波利工具箱'}
@@ -1610,6 +1675,7 @@ function App(): JSX.Element {
               <span>
                 {toolView === 'compression'
                   ? '批量压缩与单图微调'
+                  : toolView === 'ai-variants' ? '多尺寸与广告本地化'
                   : shellToolView === 'background-removal'
                     ? 'BiRefNet 本地效果验证'
                     : '右键波利打开的工作流入口'}
@@ -1629,9 +1695,85 @@ function App(): JSX.Element {
           </div>
         )}
         <div className="title-actions no-drag">
-          <button className="icon-btn" onClick={syncSchema} title="同步飞书字段">
-            <RefreshCw size={16} className={syncing ? 'spin' : ''} />
-          </button>
+          {toolView === 'upload' && !settingsOpen && (
+            <button className="icon-btn" onClick={syncSchema} title="同步飞书字段">
+              <RefreshCw size={16} className={syncing ? 'spin' : ''} />
+            </button>
+          )}
+          <div className="ag-plugin-wrap" onClick={(e) => e.stopPropagation()}>
+            <button
+              className="icon-btn"
+              onClick={() => setPluginMenuOpen((v) => !v)}
+              title="插件与工具栏"
+            >
+              <LayoutGrid size={16} />
+            </button>
+            {pluginMenuOpen && (
+              <div className="ag-plugin-menu">
+                <button
+                  className={`ag-plugin-item ${!settingsOpen && toolView === 'ai-chat' ? 'active' : ''}`}
+                  onClick={() => {
+                    setSettingsOpen(false)
+                    setPluginMenuOpen(false)
+                    void switchToolView('ai-chat')
+                  }}
+                  type="button"
+                >
+                  <MessageSquareText size={15} />
+                  波利 Agent 对话
+                </button>
+                <button
+                  className={`ag-plugin-item ${!settingsOpen && toolView === 'upload' ? 'active' : ''}`}
+                  onClick={() => {
+                    setSettingsOpen(false)
+                    setPluginMenuOpen(false)
+                    void switchToolView('upload')
+                  }}
+                  type="button"
+                >
+                  <Upload size={15} />
+                  平面上传主窗
+                </button>
+                <div className="ag-plugin-sep" />
+                <button
+                  className={`ag-plugin-item ${!settingsOpen && toolView === 'compression' ? 'active' : ''}`}
+                  onClick={() => {
+                    setSettingsOpen(false)
+                    setPluginMenuOpen(false)
+                    void switchToolView('compression')
+                  }}
+                  type="button"
+                >
+                  <SlidersHorizontal size={15} />
+                  图片压缩
+                </button>
+                <button
+                  className={`ag-plugin-item ${!settingsOpen && shellToolView === 'background-removal' ? 'active' : ''}`}
+                  onClick={() => {
+                    setSettingsOpen(false)
+                    setPluginMenuOpen(false)
+                    void switchToolView('background-removal')
+                  }}
+                  type="button"
+                >
+                  <Eraser size={15} />
+                  背景移除
+                </button>
+                <button
+                  className={`ag-plugin-item ${!settingsOpen && toolView === 'ai-variants' ? 'active' : ''}`}
+                  onClick={() => {
+                    setSettingsOpen(false)
+                    setPluginMenuOpen(false)
+                    void switchToolView('ai-variants')
+                  }}
+                  type="button"
+                >
+                  <WandSparkles size={15} />
+                  AI 改版
+                </button>
+              </div>
+            )}
+          </div>
           {!settingsOpen && (
             <button className="icon-btn" onClick={() => setSettingsOpen(true)} title="设置">
               <Settings size={16} />
@@ -1705,6 +1847,15 @@ function App(): JSX.Element {
         <ToolboxViewV2
           onOpenCompression={() => void switchToolView('compression')}
           onOpenBackgroundRemoval={() => void switchToolView('background-removal')}
+          onOpenAiVariants={() => void switchToolView('ai-variants')}
+          onOpenAiChat={() => void switchToolView('ai-chat')}
+        />
+      ) : toolView === 'ai-variants' ? (
+        <AiVariants state={aiVariants} />
+      ) : toolView === 'ai-chat' ? (
+        <AiChat
+          sidebarOpen={chatSidebarOpen}
+          onOpenAppSettings={() => setSettingsOpen(true)}
         />
       ) : toolView === 'compression' ? (
         <CompressionWorkbenchReference
@@ -1795,10 +1946,16 @@ function App(): JSX.Element {
                 </small>
               </div>
             </div>
-            <button className="primary-btn" disabled={!canUpload} onClick={uploadAll}>
-              {uploading ? <Loader2 size={16} className="spin" /> : <ArrowDownToLine size={16} />}
-              上传并重命名
-            </button>
+            <div className="upload-footer-actions">
+              <label className="upload-variants-toggle">
+                <input type="checkbox" checked={prepareVariants} disabled={uploading}
+                  onChange={(event) => setPrepareVariants(event.target.checked)} /> 上传后进入 AI 改版
+              </label>
+              <button className="primary-btn" disabled={!canUpload} onClick={uploadAll}>
+                {uploading ? <Loader2 size={16} className="spin" /> : <ArrowDownToLine size={16} />}
+                上传并重命名
+              </button>
+            </div>
           </footer>
           {detailItem && <QueueDetailDialog item={detailItem} onClose={() => setDetailItemId('')} />}
         </>
@@ -2543,10 +2700,14 @@ function MaskedSettingInput({
 
 function ToolboxViewV2({
   onOpenCompression,
-  onOpenBackgroundRemoval
+  onOpenBackgroundRemoval,
+  onOpenAiVariants,
+  onOpenAiChat
 }: {
   onOpenCompression: () => void
   onOpenBackgroundRemoval: () => void
+  onOpenAiVariants: () => void
+  onOpenAiChat: () => void
 }): JSX.Element {
   return (
     <main className="toolbox-view-v2">
@@ -2580,6 +2741,27 @@ function ToolboxViewV2({
           </span>
         </button>
 
+        <button className="toolbox-card-v2 available" onClick={onOpenAiVariants} type="button">
+          <span className="toolbox-card-icon-v2"><WandSparkles size={22} /></span>
+          <em>可用</em>
+          <strong>AI 改版</strong>
+          <small>生成多尺寸广告，按目标市场本地化文案和排版。</small>
+          <span className="toolbox-card-action-v2">打开工具 <span aria-hidden="true">→</span></span>
+        </button>
+
+        <button className="toolbox-card-v2 available" onClick={onOpenAiChat} type="button">
+          <span className="toolbox-card-icon-v2">
+            <MessageSquareText size={22} />
+          </span>
+          <em>可用</em>
+          <strong>波利 Agent 对话</strong>
+          <small>类 Antigravity 对话窗，支持本地化、写脚本、读视频抽帧与每周额度管控。</small>
+          <span className="toolbox-card-action-v2">
+            打开工具
+            <span aria-hidden="true">→</span>
+          </span>
+        </button>
+
         <div className="toolbox-card-v2 disabled">
           <span className="toolbox-card-icon-v2">
             <Minimize2 size={22} />
@@ -2587,15 +2769,6 @@ function ToolboxViewV2({
           <em>开发中</em>
           <strong>AI 放大</strong>
           <small>使用本地或云端模型提升图片分辨率与清晰度。</small>
-        </div>
-
-        <div className="toolbox-card-v2 disabled">
-          <span className="toolbox-card-icon-v2">
-            <RotateCcw size={22} />
-          </span>
-          <em>开发中</em>
-          <strong>开发中</strong>
-          <small>...</small>
         </div>
 
           <div className="toolbox-card-v2 disabled wide">
@@ -4768,6 +4941,372 @@ function CompressionOptionsForm({
   )
 }
 
+function AiGatewaySettingsCard(): JSX.Element {
+  const [chatSettings, setChatSettings] = useState<AiChatSettings>(DEFAULT_AI_CHAT_SETTINGS)
+  const [quota, setQuota] = useState<AiChatQuotaInfo | null>(null)
+  const [keyInput, setKeyInput] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [message, setMessage] = useState('')
+
+  useEffect(() => {
+    void (async () => {
+      const [cfg, q] = await Promise.all([
+        window.assetUploader.aiChatGetSettings(),
+        window.assetUploader.aiChatQuota()
+      ])
+      setChatSettings(cfg)
+      setQuota(q)
+    })()
+  }, [])
+
+  async function saveAiConfig(): Promise<void> {
+    setSaving(true)
+    setMessage('')
+    try {
+      if (keyInput.trim()) {
+        await window.assetUploader.aiChatSetKey(keyInput.trim())
+      }
+      const next = await window.assetUploader.aiChatSaveSettings({
+        baseUrl: chatSettings.baseUrl,
+        weeklyLimitUsd: chatSettings.weeklyLimitUsd,
+        videoExtractFps: chatSettings.videoExtractFps || 3,
+        neonModelId: chatSettings.neonModelId,
+        carbonModelId: chatSettings.carbonModelId,
+        characterRefDir: chatSettings.characterRefDir,
+        playbookDir: chatSettings.playbookDir,
+        promptModules: chatSettings.promptModules ?? {},
+        projectPrompts: chatSettings.projectPrompts ?? {}
+      })
+      setChatSettings(next)
+      window.dispatchEvent(new CustomEvent('poring-ai-settings-updated', { detail: next }))
+      setKeyInput('')
+      const q = await window.assetUploader.aiChatQuota()
+      setQuota(q)
+      setMessage(
+        q.hasKey
+          ? `已保存生效${q.remoteSupported && typeof q.remainingUsd === 'number' ? ` · 余额 $${q.remainingUsd.toFixed(2)}` : ''}`
+          : '已保存设置（尚未绑定 API Key）'
+      )
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : String(error))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <section className="settings-card">
+      <div className="settings-card-heading">
+        <span className="settings-card-icon">
+          <KeyRound size={17} />
+        </span>
+        <div>
+          <h2>AI 网关与额度</h2>
+          <p>配置个人 API Key（同时用于波利 Agent 对话与 AI 改版）及每周额度上限</p>
+        </div>
+        <button
+          className="secondary-btn"
+          onClick={() => void saveAiConfig()}
+          disabled={saving}
+          type="button"
+        >
+          {saving ? '验证中…' : '保存并验证'}
+        </button>
+      </div>
+      <div className="settings-form">
+        <label>
+          API Key 或连接串
+          <input
+            type="password"
+            placeholder={
+              quota?.hasKey
+                ? '已加密保存，粘贴新 sk-... 或 {"_type":"newapi_channel_conn",...} 可覆盖'
+                : '粘贴 sk-... 或整段 {"_type":"newapi_channel_conn","key":"...","url":"..."}'
+            }
+            value={keyInput}
+            onChange={(e) => setKeyInput(e.target.value)}
+          />
+        </label>
+        <label>
+          角色模板目录（支持多风格子文件夹）
+          <div className="settings-path-row">
+            <input
+              value={chatSettings.characterRefDir}
+              onChange={(e) =>
+                setChatSettings((prev) => ({ ...prev, characterRefDir: e.target.value }))
+              }
+            />
+            <button
+              className="icon-btn"
+              onClick={async () => {
+                const picked = await window.assetUploader.pickDirectory()
+                if (picked) {
+                  setChatSettings((prev) => ({ ...prev, characterRefDir: picked }))
+                }
+              }}
+              type="button"
+            >
+              <FolderOpen size={15} />
+            </button>
+          </div>
+        </label>
+        <div className="settings-grid">
+          <label>
+            网关地址
+            <input
+              value={chatSettings.baseUrl}
+              onChange={(e) => setChatSettings((prev) => ({ ...prev, baseUrl: e.target.value }))}
+            />
+          </label>
+          <label>
+            每周金额额度（$ / 周）
+            <input
+              type="number"
+              min={0.5}
+              step={0.5}
+              max={10000}
+              value={chatSettings.weeklyLimitUsd}
+              onChange={(e) =>
+                setChatSettings((prev) => ({
+                  ...prev,
+                  weeklyLimitUsd: Math.max(0.5, Number(e.target.value) || 0.5)
+                }))
+              }
+            />
+          </label>
+          <label>
+            视频提取帧率（FPS）
+            <select
+              value={chatSettings.videoExtractFps || 3}
+              onChange={(e) =>
+                setChatSettings((prev) => ({
+                  ...prev,
+                  videoExtractFps: Math.max(1, Number(e.target.value) || 3)
+                }))
+              }
+            >
+              <option value={1}>1s / 1 帧 (1 fps · 省流)</option>
+              <option value={2}>1s / 2 帧 (2 fps)</option>
+              <option value={3}>1s / 3 帧 (3 fps · 默认推荐)</option>
+              <option value={4}>1s / 4 帧 (4 fps)</option>
+              <option value={6}>1s / 6 帧 (6 fps)</option>
+            </select>
+          </label>
+          <label>
+            Neon 模型 ID
+            <input
+              value={chatSettings.neonModelId}
+              onChange={(e) => setChatSettings((prev) => ({ ...prev, neonModelId: e.target.value }))}
+            />
+          </label>
+          <label>
+            Carbon 模型 ID
+            <input
+              value={chatSettings.carbonModelId}
+              onChange={(e) => setChatSettings((prev) => ({ ...prev, carbonModelId: e.target.value }))}
+            />
+          </label>
+        </div>
+        <p className="settings-note">
+          {message ||
+            (quota
+              ? `${quota.hasKey ? '状态：已绑定 Key' : '状态：未配置 Key'} · 本周已用 $${quota.weekUsedUsd.toFixed(2)} / $${quota.weeklyLimitUsd.toFixed(2)}（周一重置）${
+                  quota.remoteSupported && typeof quota.remainingUsd === 'number'
+                    ? ` · Key 总余额 $${quota.remainingUsd.toFixed(2)}`
+                    : ''
+                }`
+              : '正在读取网关状态…')}
+        </p>
+      </div>
+    </section>
+  )
+}
+
+function AiPromptModulesCard(): JSX.Element {
+  type PromptKey = `mod:${PromptModuleId}` | `proj:${string}`
+  const [chatSettings, setChatSettings] = useState<AiChatSettings>(DEFAULT_AI_CHAT_SETTINGS)
+  const [activeKey, setActiveKey] = useState<PromptKey>('mod:video_extract')
+  const [saving, setSaving] = useState(false)
+  const [toast, setToast] = useState('')
+
+  useEffect(() => {
+    void window.assetUploader.aiChatGetSettings().then(setChatSettings)
+  }, [])
+
+  const isMod = activeKey.startsWith('mod:')
+  const curMod = isMod
+    ? BUILTIN_PROMPT_MODULES.find((m) => `mod:${m.id}` === activeKey) ?? BUILTIN_PROMPT_MODULES[0]
+    : null
+  const curProj = !isMod
+    ? BUILTIN_AI_CHAT_PROJECTS.find((p) => `proj:${p.id}` === activeKey) ?? BUILTIN_AI_CHAT_PROJECTS[0]
+    : null
+
+  const curValue = curMod
+    ? chatSettings.promptModules?.[curMod.id] ?? curMod.defaultContent
+    : curProj
+      ? chatSettings.projectPrompts?.[curProj.id] ?? curProj.contextPrompt
+      : ''
+
+  const isModified = curMod
+    ? Boolean(
+        chatSettings.promptModules?.[curMod.id] &&
+          chatSettings.promptModules[curMod.id]!.trim() !== curMod.defaultContent.trim()
+      )
+    : curProj
+      ? Boolean(
+          chatSettings.projectPrompts?.[curProj.id] &&
+            chatSettings.projectPrompts[curProj.id]!.trim() !== curProj.contextPrompt.trim()
+        )
+      : false
+
+  function updatePromptText(val: string): void {
+    if (curMod) {
+      setChatSettings((prev) => ({
+        ...prev,
+        promptModules: { ...(prev.promptModules ?? {}), [curMod.id]: val }
+      }))
+    } else if (curProj) {
+      setChatSettings((prev) => ({
+        ...prev,
+        projectPrompts: { ...(prev.projectPrompts ?? {}), [curProj.id]: val }
+      }))
+    }
+  }
+
+  function resetCurrent(): void {
+    if (curMod) {
+      setChatSettings((prev) => {
+        const nextMods = { ...(prev.promptModules ?? {}) }
+        delete nextMods[curMod.id]
+        return { ...prev, promptModules: nextMods }
+      })
+    } else if (curProj) {
+      setChatSettings((prev) => {
+        const nextProjs = { ...(prev.projectPrompts ?? {}) }
+        delete nextProjs[curProj.id]
+        return { ...prev, projectPrompts: nextProjs }
+      })
+    }
+  }
+
+  async function savePrompts(): Promise<void> {
+    setSaving(true)
+    setToast('')
+    try {
+      const next = await window.assetUploader.aiChatSaveSettings({
+        promptModules: chatSettings.promptModules ?? {},
+        projectPrompts: chatSettings.projectPrompts ?? {}
+      })
+      setChatSettings(next)
+      window.dispatchEvent(new CustomEvent('poring-ai-settings-updated', { detail: next }))
+      setToast('提示词模块已保存并立即生效')
+      window.setTimeout(() => setToast(''), 2200)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <section className="settings-card">
+      <div className="settings-card-heading">
+        <span className="settings-card-icon">
+          <MessageSquareText size={17} />
+        </span>
+        <div>
+          <h2>对话提示词模块</h2>
+          <p>按模块查看、调整或恢复波利 Agent 的视频拆解、即梦脚本、多语言与各项目卖点规范</p>
+        </div>
+        <button
+          className="secondary-btn"
+          onClick={() => void savePrompts()}
+          disabled={saving}
+          type="button"
+        >
+          {saving ? '保存中…' : '保存提示词'}
+        </button>
+      </div>
+      <div className="ag-prompt-studio" style={{ marginTop: 10 }}>
+        <div className="ag-prompt-nav">
+          <div className="ag-prompt-nav-group">工作流规则模块 (5)</div>
+          {BUILTIN_PROMPT_MODULES.map((mod) => {
+            const key: PromptKey = `mod:${mod.id}`
+            const modified = Boolean(
+              chatSettings.promptModules?.[mod.id] &&
+                chatSettings.promptModules[mod.id]!.trim() !== mod.defaultContent.trim()
+            )
+            return (
+              <button
+                key={key}
+                className={`ag-prompt-nav-item ${activeKey === key ? 'active' : ''}`}
+                onClick={() => setActiveKey(key)}
+                type="button"
+              >
+                <div className="ag-prompt-nav-top">
+                  <span className="ag-prompt-nav-title">{mod.title}</span>
+                  <span className={`ag-prompt-nav-badge ${modified ? 'modified' : ''}`}>
+                    {modified ? '已改' : mod.badge}
+                  </span>
+                </div>
+              </button>
+            )
+          })}
+          <div className="ag-prompt-nav-group" style={{ marginTop: 8 }}>
+            项目卖点库 ({BUILTIN_AI_CHAT_PROJECTS.length})
+          </div>
+          {BUILTIN_AI_CHAT_PROJECTS.map((proj) => {
+            const key: PromptKey = `proj:${proj.id}`
+            const modified = Boolean(
+              chatSettings.projectPrompts?.[proj.id] &&
+                chatSettings.projectPrompts[proj.id]!.trim() !== proj.contextPrompt.trim()
+            )
+            return (
+              <button
+                key={key}
+                className={`ag-prompt-nav-item ${activeKey === key ? 'active' : ''}`}
+                onClick={() => setActiveKey(key)}
+                type="button"
+              >
+                <div className="ag-prompt-nav-top">
+                  <span className="ag-prompt-nav-title">{proj.shortLabel} 卖点库</span>
+                  <span className={`ag-prompt-nav-badge ${modified ? 'modified' : ''}`}>
+                    {modified ? '已改' : proj.prefixes.split('/')[0].trim()}
+                  </span>
+                </div>
+              </button>
+            )
+          })}
+        </div>
+
+        <div className="ag-prompt-editor-pane">
+          <div className="ag-prompt-editor-head">
+            <div>
+              <strong style={{ fontSize: 13.5, color: '#141416' }}>
+                {curMod ? curMod.title : `${curProj?.name} 卖点背景`}
+              </strong>
+              <div style={{ fontSize: 12, color: '#71717a', marginTop: 2 }}>
+                {curMod ? curMod.description : `前缀 ${curProj?.prefixes} · 切换项目时自动挂载`}
+              </div>
+            </div>
+            {isModified && (
+              <button className="gpt-pill-btn" onClick={resetCurrent} type="button">
+                <RotateCcw size={12} />
+                恢复默认
+              </button>
+            )}
+          </div>
+          <textarea
+            className="ag-prompt-textarea"
+            value={curValue}
+            onChange={(e) => updatePromptText(e.target.value)}
+            spellCheck={false}
+          />
+          {toast && <p className="settings-note" style={{ margin: 0, color: '#059669' }}>{toast}</p>}
+        </div>
+      </div>
+    </section>
+  )
+}
+
 function SettingsPanel({
   config,
   schema,
@@ -4824,6 +5363,8 @@ function SettingsPanel({
     <main className="settings-panel">
       <div className="settings-scroll">
         <div className="settings-content">
+          <AiGatewaySettingsCard />
+          <AiPromptModulesCard />
           <section className="settings-card">
             <div className="settings-card-heading">
               <span className="settings-card-icon">

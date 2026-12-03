@@ -8,6 +8,8 @@ import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from 'node:c
 import { createHash } from 'node:crypto'
 import { arch, constants as osConstants, cpus, platform, release, setPriority, totalmem } from 'node:os'
 import sharp from 'sharp'
+import { registerAiVariantHandlers } from './aiVariants'
+import { registerAiChatHandlers } from './aiChat'
 import type {
   AppConfig,
   AssetFile,
@@ -58,6 +60,8 @@ const COMPRESSION_WIDTH = 1280
 const COMPRESSION_HEIGHT = 1024
 const BACKGROUND_REMOVAL_WIDTH = 1280
 const BACKGROUND_REMOVAL_HEIGHT = 1024
+const AI_CHAT_WIDTH = 1240
+const AI_CHAT_HEIGHT = 860
 const COLLAPSED_WIDTH = 118
 const COLLAPSED_HEIGHT = 118
 const SOFTWARE_DESIGNER = '方攀'
@@ -535,7 +539,8 @@ function createWindow(): void {
       preload: join(__dirname, '../preload/preload.mjs'),
       sandbox: false,
       contextIsolation: true,
-      nodeIntegration: false
+      nodeIntegration: false,
+      backgroundThrottling: false
     }
   })
 
@@ -640,7 +645,7 @@ function resizeExpandedWindow(width: number, height: number, animate = true): vo
   setWindowBoundsSafely({ x: nextX, y: nextY, width: nextWidth, height: nextHeight }, animate)
 }
 
-function setWindowMode(mode: 'upload' | 'toolbox' | 'compression' | 'background-removal'): void {
+function setWindowMode(mode: 'upload' | 'toolbox' | 'compression' | 'background-removal' | 'ai-chat'): void {
   if (!mainWindow) return
   const config = readConfig()
   const wasCollapsed = config.window.collapsed
@@ -653,6 +658,8 @@ function setWindowMode(mode: 'upload' | 'toolbox' | 'compression' | 'background-
     resizeExpandedWindow(COMPRESSION_WIDTH, COMPRESSION_HEIGHT, !wasCollapsed)
   } else if (mode === 'background-removal') {
     resizeExpandedWindow(BACKGROUND_REMOVAL_WIDTH, BACKGROUND_REMOVAL_HEIGHT, !wasCollapsed)
+  } else if (mode === 'ai-chat') {
+    resizeExpandedWindow(AI_CHAT_WIDTH, AI_CHAT_HEIGHT, !wasCollapsed)
   } else if (mode === 'toolbox') {
     resizeExpandedWindow(TOOLBOX_WIDTH, TOOLBOX_HEIGHT, !wasCollapsed)
   } else {
@@ -2419,6 +2426,8 @@ ipcMain.handle('files:pick-directory', async () => {
 ipcMain.handle('files:list-assets', (_, dir: string) => listAssets(dir))
 ipcMain.handle('feishu:sync-schema', (_, tableId?: string) => syncSchema(tableId))
 ipcMain.handle('upload:one', (_, request: UploadRequest) => uploadOne(request))
+registerAiVariantHandlers()
+registerAiChatHandlers()
 ipcMain.handle('compression:inspect', (_, path: string) => inspectCompressionImage(path))
 ipcMain.handle('compression:preview', (_, request: CompressionPreviewRequest) => previewCompression(request))
 ipcMain.handle('compression:run', (_, request: CompressionRunRequest) => runCompression(request))
@@ -2461,7 +2470,7 @@ ipcMain.handle('window:reveal-collapsed', () => revealCollapsedWindow())
 ipcMain.handle('window:expand', () => expandWindow())
 ipcMain.handle(
   'window:set-mode',
-  (_, mode: 'upload' | 'toolbox' | 'compression' | 'background-removal') => setWindowMode(mode)
+  (_, mode: 'upload' | 'toolbox' | 'compression' | 'background-removal' | 'ai-chat') => setWindowMode(mode)
 )
 ipcMain.handle('window:get-position', () => {
   if (!mainWindow) return { x: 0, y: 0 }
