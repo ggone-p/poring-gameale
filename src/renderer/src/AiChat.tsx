@@ -56,6 +56,8 @@ import {
   type AiChatSettings,
   type QuickPromptStarter
 } from '../../shared/aiChat'
+import type { DreaminaRefInput, DreaminaSyncSnapshot } from '../../shared/dreamina'
+import { DreaminaCardStudio, detectDreaminaCardKind } from './DreaminaCardStudio'
 import './aiChat.css'
 
 const api = (): Window['assetUploader'] => window.assetUploader
@@ -418,15 +420,29 @@ function matchDirectionHeading(rawLine: string): {
   return { num, isBrainstorm, title: rawTitle || `创意方案 ${num}` }
 }
 
+interface CardDreaminaBridge {
+  sessionId?: string
+  sessionTitle?: string
+  messageId?: string
+  sessionRefs: DreaminaRefInput[]
+  dreamina: DreaminaSyncSnapshot | null
+  onPickMoreCharacters: () => void
+}
+
 function CopyableCodeCard({
   cardTitle,
-  code
+  code,
+  cardIndex = 0,
+  dreaminaBridge
 }: {
   cardTitle: string
   code: string
+  cardIndex?: number
+  dreaminaBridge?: CardDreaminaBridge
 }): JSX.Element {
   const [copied, setCopied] = useState(false)
   const [shortSubMode, setShortSubMode] = useState(false)
+  const [studioOpen, setStudioOpen] = useState(false)
 
   const trimmedCode = code.trim()
   const englishWords = useMemo(
@@ -452,6 +468,22 @@ function CopyableCodeCard({
     (englishWords >= 6 ||
       (/口播|复制稿|台词|对白|配音/.test(cardTitle) && englishWords >= 3))
 
+  const dreaminaDefaultKind = useMemo(
+    () => detectDreaminaCardKind(cardTitle, trimmedCode, isAlreadyShortSubs),
+    [cardTitle, trimmedCode, isAlreadyShortSubs]
+  )
+
+  const taskKeyBase = `${dreaminaBridge?.sessionId || 'draft'}:${dreaminaBridge?.messageId || 'msg'}:${cardIndex}`
+  const hasExistingDreaminaJob = useMemo(() => {
+    const jobs = dreaminaBridge?.dreamina?.jobs
+    if (!jobs) return false
+    return Object.keys(jobs).some(
+      (k) => k.startsWith(`${taskKeyBase}:`) && jobs[k]?.phase !== 'idle'
+    )
+  }, [dreaminaBridge?.dreamina?.jobs, taskKeyBase])
+
+  const showDreaminaPanel = studioOpen || hasExistingDreaminaJob
+
   const shortSubText = useMemo(
     () => (canToggleShortSubs ? formatCapCutShortSubtitles(trimmedCode) : ''),
     [canToggleShortSubs, trimmedCode]
@@ -475,6 +507,17 @@ function CopyableCodeCard({
     window.setTimeout(() => setCopied(false), 1500)
   }
 
+  const dreaminaTriggerLabel =
+    dreaminaDefaultKind === 'video'
+      ? '即梦拍视频'
+      : dreaminaDefaultKind === 'image'
+        ? '即梦生图'
+        : dreaminaDefaultKind === 'tts'
+          ? '即梦配音'
+          : dreaminaDefaultKind === 'music'
+            ? '即梦配乐'
+            : ''
+
   return (
     <div className="ai-md-codeblock">
       <div className="ai-md-codehead">
@@ -484,6 +527,17 @@ function CopyableCodeCard({
           {metaLabel && <em>{metaLabel}</em>}
         </div>
         <div className="ai-md-codeactions">
+          {dreaminaDefaultKind && dreaminaBridge && (
+            <button
+              className={`ai-md-dreamina-btn ${showDreaminaPanel ? 'active' : ''}`}
+              onClick={() => setStudioOpen((v) => !v)}
+              title="直接调用本机即梦 CLI 选模型/音色、自动绑定角色图并生成"
+              type="button"
+            >
+              <Sparkles size={11} />
+              <span>{showDreaminaPanel ? '收起即梦面板' : dreaminaTriggerLabel}</span>
+            </button>
+          )}
           {canToggleShortSubs && (
             <button
               className={`ai-md-sub-btn ${shortSubMode ? 'active' : ''}`}
@@ -505,6 +559,20 @@ function CopyableCodeCard({
         </div>
       </div>
       <pre className={shortSubMode || isAlreadyShortSubs ? 'short-subs-mode' : ''}>{activeText}</pre>
+
+      {dreaminaDefaultKind && dreaminaBridge && showDreaminaPanel && (
+        <DreaminaCardStudio
+          taskKey={taskKeyBase}
+          sessionId={dreaminaBridge.sessionId}
+          sessionTitle={dreaminaBridge.sessionTitle}
+          cardTitle={cardTitle}
+          code={trimmedCode}
+          defaultKind={dreaminaDefaultKind}
+          sessionRefs={dreaminaBridge.sessionRefs}
+          dreamina={dreaminaBridge.dreamina}
+          onPickMoreCharacters={dreaminaBridge.onPickMoreCharacters}
+        />
+      )}
     </div>
   )
 }
@@ -719,7 +787,8 @@ function MarkdownView({
   isImageReply,
   onSelectDirection,
   onPickCharacterForDirection,
-  onImageCopyOnlyForDirection
+  onImageCopyOnlyForDirection,
+  dreaminaBridge
 }: {
   content: string
   nested?: boolean
@@ -728,6 +797,7 @@ function MarkdownView({
   onSelectDirection?: (dirNum: number, title: string, isDrama: boolean, isImage: boolean) => void
   onPickCharacterForDirection?: (dirNum: number, title: string) => void
   onImageCopyOnlyForDirection?: (dirNum: number, title: string) => void
+  dreaminaBridge?: CardDreaminaBridge
 }): JSX.Element {
   const blocks = useMemo(() => {
     const lines = content.split(/\r?\n/)
@@ -1014,7 +1084,15 @@ function MarkdownView({
               : block.lang && block.lang !== 'text' && block.lang !== 'markdown'
                 ? block.lang
                 : '可直接复制内容'
-          return <CopyableCodeCard key={idx} cardTitle={cardTitle} code={block.code} />
+          return (
+            <CopyableCodeCard
+              key={idx}
+              cardTitle={cardTitle}
+              code={block.code}
+              cardIndex={idx}
+              dreaminaBridge={nested ? undefined : dreaminaBridge}
+            />
+          )
         }
         if (block.type === 'table') {
           if (!nested && block.rows.length >= 2) {
@@ -1554,6 +1632,7 @@ export function AiChat({
   const [projectPopOpen, setProjectPopOpen] = useState(false)
   const [editingSessionId, setEditingSessionId] = useState<string | null>(null)
   const [editingTitle, setEditingTitle] = useState('')
+  const [dreaminaSnap, setDreaminaSnap] = useState<DreaminaSyncSnapshot | null>(null)
 
   // Character Reference Library Picker state (supports multi-level nested folders + search)
   const [charModalOpen, setCharModalOpen] = useState(false)
@@ -1632,19 +1711,59 @@ export function AiChat({
     return hasRefImageInSession ? ['原图C位主视觉角色', '原图副视觉 / 看板娘'] : []
   }, [activeSession])
 
+  /** Collect all character & poster reference images available in this session + pending tray for 1-click Dreamina binding */
+  const sessionDreaminaRefs = useMemo<DreaminaRefInput[]>(() => {
+    const out = new Map<string, DreaminaRefInput>()
+    const collectFromList = (atts: AiChatAttachment[] | undefined): void => {
+      if (!atts) return
+      for (const att of atts) {
+        if (att.kind !== 'image') continue
+        const rawTag =
+          att.characterTag?.trim() ||
+          (att.name.startsWith('@')
+            ? att.name.slice(1).replace(/（.*）|\(.*\)/g, '').trim()
+            : '参考原图')
+        const cleanTag = rawTag.replace(/^@+/, '').trim() || '参考原图'
+        out.set(cleanTag, {
+          tag: cleanTag,
+          filePath: att.path,
+          dataUrl: att.dataUrl,
+          thumbUrl: att.dataUrl
+        })
+      }
+    }
+    for (const m of activeSession?.messages || []) {
+      collectFromList(m.attachments)
+    }
+    collectFromList(pendingAttachments)
+    return Array.from(out.values())
+  }, [activeSession?.messages, pendingAttachments])
+
   useEffect(() => {
     void (async () => {
-      const [cfg, snap] = await Promise.all([api().aiChatGetSettings(), api().aiChatGetState()])
+      const uploader = api()
+      const [cfg, snap] = await Promise.all([
+        uploader.aiChatGetSettings(),
+        uploader.aiChatGetState()
+      ])
       setSettings(cfg)
       setModelSlot(cfg.defaultModelSlot || 'neon')
       setSessions(snap.sessions)
       setQuota(snap.quota)
+      if (typeof uploader.dreaminaGetState === 'function') {
+        const dSnap = await uploader.dreaminaGetState().catch(() => null)
+        if (dSnap) setDreaminaSnap(dSnap)
+      }
     })()
 
     const unsub = api().onAiChatHarnessSync((snap) => {
       setSessions(snap.sessions)
       setQuota(snap.quota)
     })
+    const unsubDreamina =
+      typeof api().onDreaminaSync === 'function'
+        ? api().onDreaminaSync((dSnap) => setDreaminaSnap(dSnap))
+        : () => undefined
 
     const onSettingsUpdated = (ev: Event): void => {
       const custom = ev as CustomEvent<AiChatSettings>
@@ -1662,6 +1781,7 @@ export function AiChat({
     window.addEventListener('poring-ai-select-session', onSelectSession)
     return () => {
       unsub()
+      unsubDreamina()
       window.removeEventListener('poring-ai-settings-updated', onSettingsUpdated)
       window.removeEventListener('poring-ai-select-session', onSelectSession)
     }
@@ -3256,6 +3376,14 @@ export function AiChat({
                                     )
                                 : undefined
                             }
+                            dreaminaBridge={{
+                              sessionId: activeSession.id,
+                              sessionTitle: getSessionTitleParts(activeSession).topic,
+                              messageId: msg.id,
+                              sessionRefs: sessionDreaminaRefs,
+                              dreamina: dreaminaSnap,
+                              onPickMoreCharacters: () => void openCharacterModal('')
+                            }}
                           />
                         ) : null}
                       </div>

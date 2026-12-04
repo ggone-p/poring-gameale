@@ -12,6 +12,14 @@ import type {
   AiHarnessSnapshot
 } from '../shared/aiChat'
 import type {
+  DreaminaAuthStatus,
+  DreaminaCatalog,
+  DreaminaConfirmRunRequest,
+  DreaminaJobState,
+  DreaminaPrepareRequest,
+  DreaminaSyncSnapshot
+} from '../shared/dreamina'
+import type {
   AppConfig,
   AssetLibrary,
   BackgroundRemovalInstallRequest,
@@ -80,6 +88,24 @@ const api = {
     const listener = (_event: IpcRendererEvent, snapshot: AiHarnessSnapshot): void => callback(snapshot)
     ipcRenderer.on('ai-chat:harness-sync', listener)
     return () => ipcRenderer.removeListener('ai-chat:harness-sync', listener)
+  },
+  dreaminaGetState: (): Promise<DreaminaSyncSnapshot> => ipcRenderer.invoke('dreamina:get-state'),
+  dreaminaLogin: (): Promise<DreaminaAuthStatus> => ipcRenderer.invoke('dreamina:login'),
+  dreaminaRefreshCatalog: (): Promise<DreaminaCatalog | null> =>
+    ipcRenderer.invoke('dreamina:refresh-catalog'),
+  dreaminaPrepareJob: (req: DreaminaPrepareRequest): Promise<DreaminaJobState> =>
+    ipcRenderer.invoke('dreamina:prepare-job', req),
+  dreaminaConfirmRun: (req: DreaminaConfirmRunRequest): Promise<DreaminaJobState> =>
+    ipcRenderer.invoke('dreamina:confirm-run', req),
+  dreaminaResumeWait: (taskKey: string): Promise<DreaminaJobState> =>
+    ipcRenderer.invoke('dreamina:resume-wait', taskKey),
+  dreaminaOpenCanvas: (url: string): Promise<void> =>
+    ipcRenderer.invoke('dreamina:open-canvas', url),
+  onDreaminaSync: (callback: (snapshot: DreaminaSyncSnapshot) => void): (() => void) => {
+    const listener = (_event: IpcRendererEvent, snapshot: DreaminaSyncSnapshot): void =>
+      callback(snapshot)
+    ipcRenderer.on('dreamina:sync', listener)
+    return () => ipcRenderer.removeListener('dreamina:sync', listener)
   },
   inspectCompressionImage: (path: string): Promise<CompressionInspectResult> =>
     ipcRenderer.invoke('compression:inspect', path),

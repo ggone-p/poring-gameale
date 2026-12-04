@@ -10,6 +10,7 @@ import { arch, constants as osConstants, cpus, platform, release, setPriority, t
 import sharp from 'sharp'
 import { registerAiVariantHandlers } from './aiVariants'
 import { registerAiChatHandlers } from './aiChat'
+import { registerDreaminaHandlers } from './dreaminaCli'
 import type {
   AppConfig,
   AssetFile,
@@ -306,6 +307,11 @@ function mimeForPath(filePath: string): string {
   if (ext === '.mp4' || ext === '.m4v') return 'video/mp4'
   if (ext === '.mov') return 'video/quicktime'
   if (ext === '.webm') return 'video/webm'
+  if (ext === '.mp3') return 'audio/mpeg'
+  if (ext === '.wav') return 'audio/wav'
+  if (ext === '.m4a') return 'audio/mp4'
+  if (ext === '.aac') return 'audio/aac'
+  if (ext === '.ogg') return 'audio/ogg'
   if (ext === '.png') return 'image/png'
   if (ext === '.jpg' || ext === '.jpeg') return 'image/jpeg'
   if (ext === '.webp') return 'image/webp'
@@ -2428,6 +2434,7 @@ ipcMain.handle('feishu:sync-schema', (_, tableId?: string) => syncSchema(tableId
 ipcMain.handle('upload:one', (_, request: UploadRequest) => uploadOne(request))
 registerAiVariantHandlers()
 registerAiChatHandlers()
+registerDreaminaHandlers()
 ipcMain.handle('compression:inspect', (_, path: string) => inspectCompressionImage(path))
 ipcMain.handle('compression:preview', (_, request: CompressionPreviewRequest) => previewCompression(request))
 ipcMain.handle('compression:run', (_, request: CompressionRunRequest) => runCompression(request))

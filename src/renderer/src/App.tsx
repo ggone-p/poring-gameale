@@ -4944,19 +4944,47 @@ function CompressionOptionsForm({
 function AiGatewaySettingsCard(): JSX.Element {
   const [chatSettings, setChatSettings] = useState<AiChatSettings>(DEFAULT_AI_CHAT_SETTINGS)
   const [quota, setQuota] = useState<AiChatQuotaInfo | null>(null)
+  const [dreaminaLogged, setDreaminaLogged] = useState<{
+    installed: boolean
+    loggedIn: boolean
+    version?: string
+  } | null>(null)
+  const [dreaminaBusy, setDreaminaBusy] = useState(false)
   const [keyInput, setKeyInput] = useState('')
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState('')
 
   useEffect(() => {
     void (async () => {
-      const [cfg, q] = await Promise.all([
+      const [cfg, q, dState] = await Promise.all([
         window.assetUploader.aiChatGetSettings(),
-        window.assetUploader.aiChatQuota()
+        window.assetUploader.aiChatQuota(),
+        typeof window.assetUploader.dreaminaGetState === 'function'
+          ? window.assetUploader.dreaminaGetState().catch(() => null)
+          : Promise.resolve(null)
       ])
       setChatSettings(cfg)
       setQuota(q)
+      if (dState?.auth) {
+        setDreaminaLogged({
+          installed: dState.auth.installed,
+          loggedIn: dState.auth.loggedIn,
+          version: dState.auth.version
+        })
+      }
     })()
+
+    const unsub =
+      typeof window.assetUploader.onDreaminaSync === 'function'
+        ? window.assetUploader.onDreaminaSync((snap) => {
+            setDreaminaLogged({
+              installed: snap.auth.installed,
+              loggedIn: snap.auth.loggedIn,
+              version: snap.auth.version
+            })
+          })
+        : () => undefined
+    return () => unsub()
   }, [])
 
   async function saveAiConfig(): Promise<void> {
@@ -5106,6 +5134,59 @@ function AiGatewaySettingsCard(): JSX.Element {
               onChange={(e) => setChatSettings((prev) => ({ ...prev, carbonModelId: e.target.value }))}
             />
           </label>
+        </div>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+            padding: '10px 12px',
+            borderRadius: 10,
+            background: '#f8fafc',
+            border: '1px solid rgba(15, 23, 42, 0.08)'
+          }}
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+            <strong style={{ fontSize: 12.5, color: '#18181b' }}>
+              即梦 CLI 自动化连接
+              {dreaminaLogged?.version ? ` (v${dreaminaLogged.version})` : ''}
+            </strong>
+            <span style={{ fontSize: 11.5, color: '#64748b' }}>
+              {!dreaminaLogged?.installed
+                ? '本机未检测到 dreamina-canvas'
+                : dreaminaLogged.loggedIn
+                  ? '已授权登录 · 可直接在脚本/口播卡片上选模型、音色并自动绑角色出片'
+                  : '尚未登录即梦账号 · 点击右侧按钮在浏览器完成一次授权即可'}
+            </span>
+          </div>
+          {dreaminaLogged?.installed && (
+            <button
+              className="secondary-btn"
+              disabled={dreaminaBusy}
+              onClick={async () => {
+                setDreaminaBusy(true)
+                try {
+                  if (dreaminaLogged.loggedIn) {
+                    await window.assetUploader.dreaminaRefreshCatalog()
+                    setMessage('已刷新即梦模型与音色目录')
+                  } else {
+                    await window.assetUploader.dreaminaLogin()
+                    setMessage('已在浏览器打开即梦授权页，网页确认后自动就绪')
+                  }
+                } finally {
+                  setDreaminaBusy(false)
+                }
+              }}
+              type="button"
+            >
+              {dreaminaBusy
+                ? '处理中…'
+                : dreaminaLogged.loggedIn
+                  ? '刷新即梦模型库'
+                  : '一键登录即梦'}
+            </button>
+          )}
         </div>
         <p className="settings-note">
           {message ||
