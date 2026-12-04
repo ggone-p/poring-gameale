@@ -332,7 +332,7 @@
 }
 
 .ag-quota-trigger-pill {
-  height: 32px;
+  height: 30px;
   padding: 0 10px 0 7px;
   border-radius: 999px;
   border: 1px solid transparent;
@@ -342,15 +342,15 @@
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   font-variant-numeric: tabular-nums;
   transition: background 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
 }
 
 .ag-quota-trigger-pill:hover,
 .ag-quota-trigger-pill.active {
-  background: rgba(0, 0, 0, 0.05);
-  border-color: rgba(0, 0, 0, 0.075);
+  background: rgba(15, 23, 42, 0.045);
+  border-color: rgba(15, 23, 42, 0.055);
 }
 
 .ag-quota-trigger-pill:active {
@@ -419,22 +419,26 @@
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.1);
 }
 
-/* Antigravity Dark Quota Popover (modeled after Screenshot 3) */
+/* Light-Mode Frosted Glass Quota Popover (Apple / Linear Studio Aesthetic) */
 .ag-quota-popover {
   position: absolute;
   left: 8px;
-  bottom: calc(100% + 6px);
-  width: 312px;
-  padding: 12px 13px 13px;
-  border-radius: 15px;
-  background: #0e0e11;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.32), 0 4px 12px rgba(0, 0, 0, 0.18);
-  color: #f4f4f5;
+  bottom: calc(100% + 8px);
+  width: 276px;
+  padding: 13px 14px 12px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.98);
+  backdrop-filter: blur(24px);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow:
+    0 18px 42px rgba(15, 23, 42, 0.10),
+    0 4px 12px rgba(15, 23, 42, 0.045),
+    0 1px 2px rgba(15, 23, 42, 0.03);
+  color: #18181b;
   z-index: 110;
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 10px;
   animation: gptPopoverIn 0.18s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
@@ -446,38 +450,38 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
-  color: #e4e4e7;
-  padding: 0 2px;
+  color: #71717a;
+  letter-spacing: 0.01em;
+  padding: 0 1px;
 }
 
 .ag-quota-pop-link {
+  height: 22px;
+  padding: 0 7px 0 8px;
+  border-radius: 999px;
   border: none;
-  background: transparent;
-  color: #60a5fa;
-  font-size: 11.5px;
+  background: #f4f4f6;
+  color: #52525b;
+  font-size: 11px;
   font-weight: 500;
   cursor: pointer;
-  padding: 0;
-  transition: opacity 0.12s ease;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  transition: background 0.14s ease, color 0.14s ease;
 }
 
 .ag-quota-pop-link:hover {
-  opacity: 0.85;
-  text-decoration: underline;
+  background: #e9eaee;
+  color: #18181b;
 }
 
-.ag-quota-pop-card {
-  border-radius: 11px;
-  background: #17171c;
-  border: 1px solid rgba(255, 255, 255, 0.075);
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-}
-
-.ag-quota-pop-row {
+.ag-quota-hero {
+  border-radius: 12px;
+  background: #f8f9fb;
+  border: 1px solid rgba(15, 23, 42, 0.05);
   padding: 11px 13px;
   display: flex;
   align-items: center;
@@ -485,65 +489,88 @@
   gap: 12px;
 }
 
-.ag-quota-pop-row.sub {
-  padding: 8px 13px;
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
-}
-
-.ag-quota-pop-left {
+.ag-quota-hero-left {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   min-width: 0;
 }
 
-.ag-quota-pop-left strong {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: #f4f4f5;
-  display: inline-flex;
+.ag-quota-balance-line {
+  display: flex;
   align-items: baseline;
-  gap: 7px;
-}
-
-.ag-quota-pop-row.sub .ag-quota-pop-left strong {
-  font-size: 12px;
-  font-weight: 500;
-  color: #d4d4d8;
-}
-
-.ag-quota-usd-inline {
-  font-style: normal;
-  font-size: 11.5px;
-  font-weight: 500;
-  color: #a1a1aa;
+  gap: 5px;
   font-variant-numeric: tabular-nums;
 }
 
-.ag-quota-pop-left span {
-  font-size: 11px;
-  color: #71717a;
-  line-height: 1.35;
+.ag-quota-usd-big {
+  font-size: 20px;
+  font-weight: 650;
+  color: #111113;
+  letter-spacing: -0.025em;
+  line-height: 1.1;
 }
 
-.ag-quota-pop-right {
+.ag-quota-usd-cap {
+  font-size: 12px;
+  font-weight: 500;
+  color: #9ca3af;
+}
+
+.ag-quota-empty-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #18181b;
+}
+
+.ag-quota-reset-note {
+  font-size: 11px;
+  color: #8e8ea0;
+  line-height: 1.3;
+}
+
+.ag-quota-ring-gauge {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 9px;
+  justify-content: center;
   flex-shrink: 0;
+}
+
+.ag-quota-ring-label {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10.5px;
+  font-weight: 650;
+  color: #18181b;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+.ag-quota-meta-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 1px 3px 0;
+}
+
+.ag-quota-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11.5px;
+  color: #71717a;
   font-variant-numeric: tabular-nums;
 }
 
-.ag-quota-pct {
-  font-size: 13px;
-  font-weight: 700;
-  color: #ffffff;
-}
-
-.ag-quota-sub-val {
+.ag-quota-meta-row strong {
   font-size: 12px;
   font-weight: 600;
-  color: #e4e4e7;
+  color: #27272a;
 }
 
 .ag-quota-bind-btn {
@@ -551,11 +578,17 @@
   padding: 0 12px;
   border-radius: 8px;
   border: none;
-  background: #2563eb;
+  background: #18181b;
   color: #ffffff;
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
+  flex-shrink: 0;
+  transition: opacity 0.14s ease;
+}
+
+.ag-quota-bind-btn:hover {
+  opacity: 0.88;
 }
 
 /* Inline Video Player Card inside Chat Turn (Compact + Collapsible Strip) */

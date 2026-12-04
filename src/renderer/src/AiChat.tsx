@@ -1120,26 +1120,25 @@ function getWeeklyResetCountdownText(): string {
   const days = Math.floor(totalHours / 24)
   const hours = totalHours % 24
   if (days > 0) {
-    return `周额度将在 ${days} 天 ${hours} 小时后重置。`
+    return `${days} 天 ${hours} 小时后重置`
   }
   const mins = Math.max(1, Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60)))
-  return `周额度将在 ${hours} 小时 ${mins} 分钟后重置。`
+  return `${hours} 小时 ${mins} 分钟后重置`
 }
 
-/** Minimal segmented ring with center diamond (inspired by Antigravity rail icon) */
+/** Delicate mini progress ring for the bottom-left sidebar trigger */
 function SegmentedMiniRing({
   remainPct,
-  size = 20
+  size = 17
 }: {
   remainPct: number
   size?: number
 }): JSX.Element {
-  const stroke = 2.1
+  const stroke = 1.85
   const r = (size - stroke) / 2
   const c = 2 * Math.PI * r
   const clamped = Math.min(100, Math.max(0, remainPct))
-  const activeColor = clamped <= 10 ? '#ef4444' : clamped <= 25 ? '#f59e0b' : '#3f3f46'
-  // Two sleek segmented arcs when healthy, or proportional progress arc
+  const activeColor = clamped <= 10 ? '#ef4444' : clamped <= 25 ? '#f59e0b' : '#10b981'
   const dashOffset = c - (clamped / 100) * c
 
   return (
@@ -1150,9 +1149,8 @@ function SegmentedMiniRing({
           cy={size / 2}
           r={r}
           fill="none"
-          stroke="rgba(0,0,0,0.1)"
+          stroke="#e4e4e7"
           strokeWidth={stroke}
-          strokeDasharray={`${c * 0.36} ${c * 0.14} ${c * 0.36} ${c * 0.14}`}
         />
         <circle
           cx={size / 2}
@@ -1170,62 +1168,53 @@ function SegmentedMiniRing({
             transition: 'stroke-dashoffset 0.5s cubic-bezier(0.22, 1, 0.36, 1), stroke 0.25s ease'
           }}
         />
-        <rect
-          x={size / 2 - 2.3}
-          y={size / 2 - 2.3}
-          width={4.6}
-          height={4.6}
-          rx={0.9}
-          fill="rgba(0,0,0,0.22)"
-          transform={`rotate(45 ${size / 2} ${size / 2})`}
-        />
+        <circle cx={size / 2} cy={size / 2} r={1.6} fill="#a1a1aa" />
       </svg>
     </span>
   )
 }
 
-/** Crisp emerald circular ring inside Antigravity Dark Quota Popover */
-function AntigravityDarkRing({
+/** Crisp light-mode circular gauge with centered percentage inside the Quota Popover */
+function QuotaLightRing({
   remainPct,
-  size = 26
+  size = 42
 }: {
   remainPct: number
   size?: number
 }): JSX.Element {
-  const stroke = 2.8
+  const stroke = 3.1
   const r = (size - stroke) / 2
   const c = 2 * Math.PI * r
   const clamped = Math.min(100, Math.max(0, remainPct))
   const offset = c - (clamped / 100) * c
-  const ringColor = clamped <= 10 ? '#ef4444' : clamped <= 25 ? '#f59e0b' : '#22c55e'
+  const ringColor = clamped <= 10 ? '#ef4444' : clamped <= 25 ? '#f59e0b' : '#10b981'
 
   return (
-    <svg
-      width={size}
-      height={size}
-      style={{ transform: 'rotate(-90deg)', flexShrink: 0 }}
-    >
-      <circle
-        cx={size / 2}
-        cy={size / 2}
-        r={r}
-        fill="none"
-        stroke="rgba(255,255,255,0.14)"
-        strokeWidth={stroke}
-      />
-      <circle
-        cx={size / 2}
-        cy={size / 2}
-        r={r}
-        fill="none"
-        stroke={ringColor}
-        strokeWidth={stroke}
-        strokeDasharray={c}
-        strokeDashoffset={offset}
-        strokeLinecap="round"
-        style={{ transition: 'stroke-dashoffset 0.5s cubic-bezier(0.22, 1, 0.36, 1)' }}
-      />
-    </svg>
+    <div className="ag-quota-ring-gauge" style={{ width: size, height: size }}>
+      <svg width={size} height={size} style={{ transform: 'rotate(-90deg)' }}>
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={r}
+          fill="none"
+          stroke="#e5e7eb"
+          strokeWidth={stroke}
+        />
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={r}
+          fill="none"
+          stroke={ringColor}
+          strokeWidth={stroke}
+          strokeDasharray={c}
+          strokeDashoffset={offset}
+          strokeLinecap="round"
+          style={{ transition: 'stroke-dashoffset 0.5s cubic-bezier(0.22, 1, 0.36, 1)' }}
+        />
+      </svg>
+      <span className="ag-quota-ring-label">{clamped}%</span>
+    </div>
   )
 }
 
@@ -1277,7 +1266,7 @@ function AntigravityQuotaFooter({
       {open && (
         <div className="ag-quota-popover">
           <div className="ag-quota-pop-header">
-            <span>Gemini 模型额度</span>
+            <span>本周模型额度</span>
             <button
               className="ag-quota-pop-link"
               onClick={() => {
@@ -1286,67 +1275,54 @@ function AntigravityQuotaFooter({
               }}
               type="button"
             >
-              设置与提示词
+              <span>设置与提示词</span>
+              <ChevronRight size={11} />
             </button>
           </div>
 
           {!quota?.hasKey ? (
-            <div className="ag-quota-pop-card">
-              <div className="ag-quota-pop-row">
-                <div className="ag-quota-pop-left">
-                  <strong>尚未绑定 API Key</strong>
-                  <span>点击配置个人密钥即可启用对话与拆片</span>
-                </div>
-                <button
-                  className="ag-quota-bind-btn"
-                  onClick={() => {
-                    setOpen(false)
-                    onOpenSettings()
-                  }}
-                  type="button"
-                >
-                  去绑定
-                </button>
+            <div className="ag-quota-hero empty">
+              <div className="ag-quota-hero-left">
+                <strong className="ag-quota-empty-title">尚未绑定 API Key</strong>
+                <span className="ag-quota-reset-note">绑定个人密钥后即可启用对话与拆片</span>
               </div>
+              <button
+                className="ag-quota-bind-btn"
+                onClick={() => {
+                  setOpen(false)
+                  onOpenSettings()
+                }}
+                type="button"
+              >
+                去绑定
+              </button>
             </div>
           ) : (
-            <div className="ag-quota-pop-card">
-              <div className="ag-quota-pop-row">
-                <div className="ag-quota-pop-left">
-                  <strong>
-                    周剩余额度
-                    <em className="ag-quota-usd-inline">
-                      ${weekRemainingUsd.toFixed(2)} / ${weeklyLimitUsd.toFixed(2)}
-                    </em>
-                  </strong>
-                  <span>{resetText}</span>
+            <>
+              <div className="ag-quota-hero">
+                <div className="ag-quota-hero-left">
+                  <div className="ag-quota-balance-line">
+                    <strong className="ag-quota-usd-big">${weekRemainingUsd.toFixed(2)}</strong>
+                    <span className="ag-quota-usd-cap">/ ${weeklyLimitUsd.toFixed(2)}</span>
+                  </div>
+                  <span className="ag-quota-reset-note">{resetText}</span>
                 </div>
-                <div className="ag-quota-pop-right">
-                  <span className="ag-quota-pct">{remainPct}%</span>
-                  <AntigravityDarkRing remainPct={remainPct} size={26} />
-                </div>
+                <QuotaLightRing remainPct={remainPct} size={42} />
               </div>
 
-              <div className="ag-quota-pop-row sub">
-                <div className="ag-quota-pop-left">
-                  <strong>本周已消耗金额</strong>
+              <div className="ag-quota-meta-list">
+                <div className="ag-quota-meta-row">
+                  <span>本周已消耗</span>
+                  <strong>${weekUsedUsd.toFixed(2)}</strong>
                 </div>
-                <div className="ag-quota-pop-right">
-                  <span className="ag-quota-sub-val">${weekUsedUsd.toFixed(2)}</span>
-                </div>
+                {quota.remoteSupported && typeof quota.remainingUsd === 'number' && (
+                  <div className="ag-quota-meta-row">
+                    <span>账户可用总余额</span>
+                    <strong>${quota.remainingUsd.toFixed(2)}</strong>
+                  </div>
+                )}
               </div>
-
-              {quota.remoteSupported && typeof quota.remainingUsd === 'number' && (
-                <div className="ag-quota-pop-row sub">
-                  <div className="ag-quota-pop-left">
-                    <strong>Key 账户可用总余额</strong>
-                  </div>
-                  <div className="ag-quota-pop-right">
-                    <span className="ag-quota-sub-val">${quota.remainingUsd.toFixed(2)}</span>
-                  </div>
-                </div>
-              )}
-            </div>
+            </>
           )}
         </div>
       )}
@@ -1358,7 +1334,7 @@ function AntigravityQuotaFooter({
           title={quota?.hasKey ? '点击查看周额度明细' : '点击绑定 API Key'}
           type="button"
         >
-          <SegmentedMiniRing remainPct={quota?.hasKey ? remainPct : 0} size={21} />
+          <SegmentedMiniRing remainPct={quota?.hasKey ? remainPct : 0} size={19} />
         </button>
       ) : (
         <div className="ag-quota-foot-bar">
@@ -1368,7 +1344,7 @@ function AntigravityQuotaFooter({
             title={quota?.hasKey ? '点击展开查看额度金额' : '点击绑定 API Key'}
             type="button"
           >
-            <SegmentedMiniRing remainPct={quota?.hasKey ? remainPct : 0} size={18} />
+            <SegmentedMiniRing remainPct={quota?.hasKey ? remainPct : 0} size={17} />
             {quota?.hasKey ? (
               <span className="ag-quota-trigger-muted">周额度</span>
             ) : (
