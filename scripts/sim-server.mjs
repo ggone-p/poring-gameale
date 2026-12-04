@@ -359,19 +359,24 @@ async function runStream(sessionId, assistantMsgId, modelSlot, systemPrompt) {
 
     weekRequests += 1
     await refreshQuota()
-    sessions = sessions.map((s) =>
-      s.id !== sessionId
-        ? s
-        : {
-            ...s,
-            runState: 'idle',
-            messages: s.messages.map((m) =>
-              m.id === assistantMsgId
-                ? { ...m, status: 'done', elapsedMs: Date.now() - startedAt }
-                : m
-            )
-          }
-    )
+    sessions = sessions.map((s) => {
+      if (s.id !== sessionId) return s
+      const target = s.messages.find((m) => m.id === assistantMsgId)
+      const tm = target?.content ? /<<<TITLE\s*[:：]?\s*([^\n>]{2,28}?)\s*(?:TITLE>>>|>>>)/u.exec(target.content) : null
+      const d = new Date(s.createdAt)
+      const mmdd = `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+      const nextTitle = !s.customTitle && tm?.[1] ? `${mmdd} · ${tm[1].trim().slice(0, 15)}` : s.title
+      return {
+        ...s,
+        title: nextTitle,
+        runState: 'idle',
+        messages: s.messages.map((m) =>
+          m.id === assistantMsgId
+            ? { ...m, status: 'done', elapsedMs: Date.now() - startedAt }
+            : m
+        )
+      }
+    })
     broadcast()
   } catch (err) {
     sessions = sessions.map((s) =>
@@ -622,10 +627,16 @@ const server = http.createServer(async (req, res) => {
         )
       } else {
         sid = `s-${now}`
+        const dNow = new Date(now)
+        const mmdd = `${String(dNow.getMonth() + 1).padStart(2, '0')}-${String(dNow.getDate()).padStart(2, '0')}`
+        const att0 = payload.attachments?.[0]
+        const initTopic = att0
+          ? att0.name.replace(/\.[a-z0-9]{2,5}$/i, '').replace(/[_-]+/g, ' ').slice(0, 15)
+          : (payload.content || '').replace(/\s+/g, ' ').slice(0, 14) || '创意对话'
         sessions = [
           {
             id: sid,
-            title: payload.content.slice(0, 20) || '演练对话',
+            title: `${mmdd} · ${initTopic}`,
             projectId: payload.projectId || 'ro-go',
             skillId: 'unified',
             modelSlot: payload.modelSlot || 'neon',

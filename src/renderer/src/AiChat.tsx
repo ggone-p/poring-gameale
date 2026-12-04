@@ -42,6 +42,10 @@ import {
   MODEL_SLOT_META,
   QUICK_STARTER_PROMPTS,
   assembleAgentSystemPrompt,
+  deriveSmartSessionTitle,
+  formatCapCutShortSubtitles,
+  formatSessionDatePrefix,
+  isBoilerplateSessionTitle,
   type AiCharacterAsset,
   type AiChatAttachment,
   type AiChatMessage,
@@ -62,6 +66,8 @@ interface ParsedHookItem {
 }
 
 const PRESET_ROLE_TARGETS = [
+  '原图C位主视觉角色',
+  '原图副视觉 / 看板娘',
   '出镜口播主播',
   '主角 / 新手玩家',
   '反派 / 挑衅恶霸',
@@ -75,7 +81,11 @@ function splitContentAndHooks(raw: string): {
   roles: string[]
   hooks: ParsedHookItem[]
 } {
+  // Strip <<<TITLE:...>>> (including incomplete streaming <<<TITLE)
   let working = raw
+    .replace(/<<<TITLE\s*[:：]?[^\n>]*?(?:TITLE>>>|>>>)/gu, '')
+    .replace(/<<<TITLE[^\n]*$/gu, '')
+    .trim()
   const roles: string[] = []
 
   // Strip and extract <<<ROLES ... ROLES>>> (including incomplete streaming blocks)
@@ -405,6 +415,97 @@ function matchDirectionHeading(rawLine: string): {
   return { num, isBrainstorm, title: rawTitle || `创意方案 ${num}` }
 }
 
+function CopyableCodeCard({
+  cardTitle,
+  code
+}: {
+  cardTitle: string
+  code: string
+}): JSX.Element {
+  const [copied, setCopied] = useState(false)
+  const [shortSubMode, setShortSubMode] = useState(false)
+
+  const trimmedCode = code.trim()
+  const englishWords = useMemo(
+    () => (trimmedCode.match(/[A-Za-z0-9']+/g) || []).filter((w) => /[A-Za-z]/.test(w)).length,
+    [trimmedCode]
+  )
+
+  const isMultiSectionCameraPrompt =
+    /【画面设置】|【角色引用】|【声音要求】|明确切镜至/.test(trimmedCode)
+  const lines = useMemo(() => (trimmedCode ? trimmedCode.split(/\r?\n/) : []), [trimmedCode])
+  const isAlreadyShortSubs =
+    lines.length >= 3 &&
+    lines.every((l) => {
+      const t = l.trim()
+      if (!t) return true
+      return t === t.toUpperCase() && !/[.,!?;:'"—-]/.test(t) && t.split(/\s+/).length <= 3
+    })
+
+  // Offer 1-click <=3-word ALL CAPS splitter on any English voiceover / copy card
+  const canToggleShortSubs =
+    !isMultiSectionCameraPrompt &&
+    !isAlreadyShortSubs &&
+    (englishWords >= 6 ||
+      (/口播|复制稿|台词|对白|配音/.test(cardTitle) && englishWords >= 3))
+
+  const shortSubText = useMemo(
+    () => (canToggleShortSubs ? formatCapCutShortSubtitles(trimmedCode) : ''),
+    [canToggleShortSubs, trimmedCode]
+  )
+
+  const activeText = shortSubMode && shortSubText ? shortSubText : code
+  const shortSubLineCount = shortSubText ? shortSubText.split('\n').filter(Boolean).length : 0
+
+  const metaLabel =
+    shortSubMode || isAlreadyShortSubs
+      ? `${(shortSubMode ? shortSubLineCount : lines.filter((l) => l.trim()).length)} 行 · ≤3词大写无标点`
+      : !isMultiSectionCameraPrompt && englishWords >= 10 && lines.length <= 8
+        ? `${englishWords} 词 · 约 ${Math.max(3, Math.round(englishWords / 2.6))}s`
+        : lines.length > 1
+          ? `${lines.length} 行`
+          : ''
+
+  function handleCopy(): void {
+    void navigator.clipboard.writeText(activeText)
+    setCopied(true)
+    window.setTimeout(() => setCopied(false), 1500)
+  }
+
+  return (
+    <div className="ai-md-codeblock">
+      <div className="ai-md-codehead">
+        <div className="ai-md-codetitle">
+          <FileText size={13} className="ai-md-codeicon" />
+          <span>{shortSubMode ? `${cardTitle} · 短字幕版` : cardTitle}</span>
+          {metaLabel && <em>{metaLabel}</em>}
+        </div>
+        <div className="ai-md-codeactions">
+          {canToggleShortSubs && (
+            <button
+              className={`ai-md-sub-btn ${shortSubMode ? 'active' : ''}`}
+              onClick={() => setShortSubMode((v) => !v)}
+              title="一键拆分为全大写、每行不超过3个单词、无标点的剪映短字幕"
+              type="button"
+            >
+              <span>{shortSubMode ? '切回原稿' : 'AA 短字幕分行'}</span>
+            </button>
+          )}
+          <button
+            className={`ai-md-copy-btn ${copied ? 'copied' : ''}`}
+            onClick={handleCopy}
+            type="button"
+          >
+            {copied ? <Check size={12} /> : <Copy size={12} />}
+            <span>{copied ? (shortSubMode ? '已复制短字幕' : '已复制') : '复制'}</span>
+          </button>
+        </div>
+      </div>
+      <pre className={shortSubMode || isAlreadyShortSubs ? 'short-subs-mode' : ''}>{activeText}</pre>
+    </div>
+  )
+}
+
 function CollapsibleDrawer({
   title,
   meta,
@@ -445,14 +546,18 @@ function DirectionsAccordion({
   items,
   sectionTitle,
   isDramaReply,
+  isImageReply,
   onSelectDirection,
-  onPickCharacterForDirection
+  onPickCharacterForDirection,
+  onImageCopyOnlyForDirection
 }: {
   items: ParsedDirectionCard[]
   sectionTitle?: string
   isDramaReply?: boolean
-  onSelectDirection?: (dirNum: number, title: string, isDrama: boolean) => void
+  isImageReply?: boolean
+  onSelectDirection?: (dirNum: number, title: string, isDrama: boolean, isImage: boolean) => void
   onPickCharacterForDirection?: (dirNum: number, title: string) => void
+  onImageCopyOnlyForDirection?: (dirNum: number, title: string) => void
 }): JSX.Element {
   const [openMap, setOpenMap] = useState<Record<number, boolean>>({})
 
@@ -472,11 +577,13 @@ function DirectionsAccordion({
     }
   }
 
+  const pickRoleFirst = Boolean(isDramaReply || isImageReply)
+
   return (
     <div className="ag-dir-panel">
       <div className="ag-dir-panel-head">
         <div className="ag-dir-panel-label">
-          <strong>{sectionTitle || '改编创意方案'}</strong>
+          <strong>{sectionTitle || (isImageReply ? '改文案与角色替换方案' : '改编创意方案')}</strong>
           <span>点击任意方案展开细节</span>
         </div>
         <button className="ag-dir-expand-all" onClick={toggleAll} type="button">
@@ -517,11 +624,16 @@ function DirectionsAccordion({
                     className="ag-dir-quick-btn"
                     onClick={(e) => {
                       e.stopPropagation()
-                      onSelectDirection(item.num, item.title, Boolean(isDramaReply))
+                      onSelectDirection(
+                        item.num,
+                        item.title,
+                        Boolean(isDramaReply),
+                        Boolean(isImageReply)
+                      )
                     }}
                     type="button"
                   >
-                    <span>{isDramaReply ? '挑角色' : '选用'}</span>
+                    <span>{pickRoleFirst ? '挑角色' : '选用'}</span>
                     <ArrowUpRight size={11} />
                   </button>
                 )}
@@ -536,11 +648,21 @@ function DirectionsAccordion({
                         <button
                           className="ag-dir-primary-btn"
                           onClick={() =>
-                            onSelectDirection(item.num, item.title, Boolean(isDramaReply))
+                            onSelectDirection(
+                              item.num,
+                              item.title,
+                              Boolean(isDramaReply),
+                              Boolean(isImageReply)
+                            )
                           }
                           type="button"
                         >
-                          {isDramaReply ? (
+                          {isImageReply ? (
+                            <>
+                              <ImagePlus size={12} />
+                              <span>挑角色图集并生成改图提示词 + 文案</span>
+                            </>
+                          ) : isDramaReply ? (
                             <>
                               <ImagePlus size={12} />
                               <span>选角色参考图并出改编脚本</span>
@@ -552,15 +674,27 @@ function DirectionsAccordion({
                             </>
                           )}
                         </button>
-                        {!isDramaReply && onPickCharacterForDirection && (
+                        {isImageReply && onImageCopyOnlyForDirection ? (
                           <button
                             className="ag-dir-secondary-btn"
-                            onClick={() => onPickCharacterForDirection(item.num, item.title)}
+                            onClick={() => onImageCopyOnlyForDirection(item.num, item.title)}
                             type="button"
                           >
-                            <UserRound size={12} />
-                            <span>搭配真人角色图出即梦脚本</span>
+                            <FileText size={12} />
+                            <span>仅生成改版文案与五语本地化</span>
                           </button>
+                        ) : (
+                          !isDramaReply &&
+                          onPickCharacterForDirection && (
+                            <button
+                              className="ag-dir-secondary-btn"
+                              onClick={() => onPickCharacterForDirection(item.num, item.title)}
+                              type="button"
+                            >
+                              <UserRound size={12} />
+                              <span>搭配真人角色图出即梦脚本</span>
+                            </button>
+                          )
                         )}
                       </div>
                     )}
@@ -579,17 +713,19 @@ function MarkdownView({
   content,
   nested = false,
   isDramaReply,
+  isImageReply,
   onSelectDirection,
-  onPickCharacterForDirection
+  onPickCharacterForDirection,
+  onImageCopyOnlyForDirection
 }: {
   content: string
   nested?: boolean
   isDramaReply?: boolean
-  onSelectDirection?: (dirNum: number, title: string, isDrama: boolean) => void
+  isImageReply?: boolean
+  onSelectDirection?: (dirNum: number, title: string, isDrama: boolean, isImage: boolean) => void
   onPickCharacterForDirection?: (dirNum: number, title: string) => void
+  onImageCopyOnlyForDirection?: (dirNum: number, title: string) => void
 }): JSX.Element {
-  const [copiedCode, setCopiedCode] = useState<number | null>(null)
-
   const blocks = useMemo(() => {
     const lines = content.split(/\r?\n/)
     type BlockItem =
@@ -816,12 +952,6 @@ function MarkdownView({
     return out
   }, [content, nested])
 
-  function copyCode(idx: number, code: string): void {
-    void navigator.clipboard.writeText(code)
-    setCopiedCode(idx)
-    window.setTimeout(() => setCopiedCode((cur) => (cur === idx ? null : cur)), 1500)
-  }
-
   function renderTableNode(headers: string[], rows: string[][], key?: number): JSX.Element {
     return (
       <div className="ai-md-table-wrap" key={key}>
@@ -866,8 +996,10 @@ function MarkdownView({
               items={block.items}
               sectionTitle={block.sectionTitle}
               isDramaReply={isDramaReply}
+              isImageReply={isImageReply}
               onSelectDirection={onSelectDirection}
               onPickCharacterForDirection={onPickCharacterForDirection}
+              onImageCopyOnlyForDirection={onImageCopyOnlyForDirection}
             />
           )
         }
@@ -879,27 +1011,7 @@ function MarkdownView({
               : block.lang && block.lang !== 'text' && block.lang !== 'markdown'
                 ? block.lang
                 : '可直接复制内容'
-          const lineCount = block.code.trim() ? block.code.trim().split(/\r?\n/).length : 0
-          return (
-            <div className="ai-md-codeblock" key={idx}>
-              <div className="ai-md-codehead">
-                <div className="ai-md-codetitle">
-                  <FileText size={13} className="ai-md-codeicon" />
-                  <span>{cardTitle}</span>
-                  {lineCount > 1 && <em>{lineCount} 行</em>}
-                </div>
-                <button
-                  className={`ai-md-copy-btn ${copiedCode === idx ? 'copied' : ''}`}
-                  onClick={() => copyCode(idx, block.code)}
-                  type="button"
-                >
-                  {copiedCode === idx ? <Check size={12} /> : <Copy size={12} />}
-                  <span>{copiedCode === idx ? '已复制' : '复制'}</span>
-                </button>
-              </div>
-              <pre>{block.code}</pre>
-            </div>
-          )
+          return <CopyableCodeCard key={idx} cardTitle={cardTitle} code={block.code} />
         }
         if (block.type === 'table') {
           if (!nested && block.rows.length >= 2) {
@@ -1130,30 +1242,34 @@ function AntigravityQuotaFooter({
   onOpenSettings: () => void
 }): JSX.Element {
   const [open, setOpen] = useState(false)
-  const closeTimerRef = useRef<number | null>(null)
+  const anchorRef = useRef<HTMLDivElement | null>(null)
   const safeLimit = Math.max(0.01, weeklyLimitUsd || 20)
   const remainPct = Math.round(Math.min(100, Math.max(0, (weekRemainingUsd / safeLimit) * 100)))
   const resetText = getWeeklyResetCountdownText()
 
-  function handleEnter(): void {
-    if (closeTimerRef.current !== null) {
-      window.clearTimeout(closeTimerRef.current)
-      closeTimerRef.current = null
+  useEffect(() => {
+    if (!open) return
+    const onDocDown = (ev: MouseEvent): void => {
+      const target = ev.target as Node | null
+      if (anchorRef.current && target && !anchorRef.current.contains(target)) {
+        setOpen(false)
+      }
     }
-    setOpen(true)
-  }
-
-  function handleLeave(): void {
-    closeTimerRef.current = window.setTimeout(() => {
-      setOpen(false)
-    }, 150)
-  }
+    const onKey = (ev: globalThis.KeyboardEvent): void => {
+      if (ev.key === 'Escape') setOpen(false)
+    }
+    window.addEventListener('mousedown', onDocDown)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('mousedown', onDocDown)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [open])
 
   return (
     <div
+      ref={anchorRef}
       className={`ag-quota-anchor ${compactIconOnly ? 'floating-rail' : 'sidebar-foot'}`}
-      onMouseEnter={handleEnter}
-      onMouseLeave={handleLeave}
     >
       {open && (
         <div className="ag-quota-popover">
@@ -1234,9 +1350,9 @@ function AntigravityQuotaFooter({
 
       {compactIconOnly ? (
         <button
-          className="ag-quota-rail-btn"
+          className={`ag-quota-rail-btn ${open ? 'active' : ''}`}
           onClick={() => setOpen((v) => !v)}
-          title={`周剩余额度 $${weekRemainingUsd.toFixed(2)} (${remainPct}%)`}
+          title={quota?.hasKey ? '点击查看周额度明细' : '点击绑定 API Key'}
           type="button"
         >
           <SegmentedMiniRing remainPct={quota?.hasKey ? remainPct : 0} size={21} />
@@ -1244,16 +1360,14 @@ function AntigravityQuotaFooter({
       ) : (
         <div className="ag-quota-foot-bar">
           <button
-            className="ag-quota-trigger-pill"
+            className={`ag-quota-trigger-pill ${open ? 'active' : ''}`}
             onClick={() => (quota?.hasKey ? setOpen((v) => !v) : onOpenSettings())}
+            title={quota?.hasKey ? '点击展开查看额度金额' : '点击绑定 API Key'}
             type="button"
           >
-            <SegmentedMiniRing remainPct={quota?.hasKey ? remainPct : 0} size={19} />
+            <SegmentedMiniRing remainPct={quota?.hasKey ? remainPct : 0} size={18} />
             {quota?.hasKey ? (
-              <>
-                <span className="ag-quota-trigger-usd">${weekRemainingUsd.toFixed(2)}</span>
-                <span className="ag-quota-trigger-muted">周额度</span>
-              </>
+              <span className="ag-quota-trigger-muted">周额度</span>
             ) : (
               <span className="ag-quota-trigger-bind">绑定 Key</span>
             )}
@@ -1459,6 +1573,8 @@ export function AiChat({
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null)
 
   const [projectPopOpen, setProjectPopOpen] = useState(false)
+  const [editingSessionId, setEditingSessionId] = useState<string | null>(null)
+  const [editingTitle, setEditingTitle] = useState('')
 
   // Character Reference Library Picker state
   const [charModalOpen, setCharModalOpen] = useState(false)
@@ -1506,6 +1622,9 @@ export function AiChat({
   /** Auto-detect script roles from the current conversation for 1-click matching in Character Modal */
   const detectedScriptRoles = useMemo(() => {
     if (!activeSession?.messages.length) return []
+    const hasRefImageInSession = activeSession.messages.some((msg) =>
+      msg.attachments?.some((a) => a.kind === 'image' && !a.characterTag)
+    )
     for (let i = activeSession.messages.length - 1; i >= 0; i--) {
       const m = activeSession.messages[i]
       if (m.role !== 'assistant' || !m.content) continue
@@ -1514,6 +1633,9 @@ export function AiChat({
       // Smart fallback scan for existing turns before <<<ROLES>>> was introduced
       const text = parsed.cleanContent
       const fallback: string[] = []
+      if (/【平面参考图|原图文案|海报版式|C位主视觉/.test(text) || hasRefImageInSession) {
+        fallback.push('原图C位主视觉角色', '原图副视觉 / 看板娘')
+      }
       if (/初心者|新手|弱小玩家|低战力/.test(text)) fallback.push('被欺负的新手主角')
       if (/恶霸|反派|挑衅|高战力霸凌|肝帝/.test(text)) fallback.push('挑衅推人的恶霸反派')
       if (/大佬|满级|神装|救援/.test(text)) fallback.push('路过镇场的满级大佬')
@@ -1524,7 +1646,7 @@ export function AiChat({
       }
       if (fallback.length > 0) return fallback
     }
-    return []
+    return hasRefImageInSession ? ['原图C位主视觉角色', '原图副视觉 / 看板娘'] : []
   }, [activeSession])
 
   useEffect(() => {
@@ -1801,6 +1923,7 @@ export function AiChat({
     dirNum: number,
     dirTitle: string,
     isDrama: boolean,
+    isImage: boolean,
     turnHooks: ParsedHookItem[]
   ): Promise<void> {
     if (isCurrentSessionRunning || parsingFiles) return
@@ -1813,7 +1936,11 @@ export function AiChat({
       await handleHookClick(matched)
       return
     }
-    if (isDrama) {
+    if (isImage) {
+      await openCharacterModal(
+        `我选了【方向 ${dirNum}：${dirTitle}】并选好了角色图集参考图，请按我指定的角色替换关系，输出完整的改编分层平面文案（主标题/副标题/利益点角标/CTA按钮）+ 可直接复制的即梦/AI改图生图提示词。`
+      )
+    } else if (isDrama) {
       await openCharacterModal(
         `我选了【方向 ${dirNum}：${dirTitle}】并附上了角色参考图，请按我指定的角色匹配关系，输出完整的改编分镜脚本（包含镜头动作、口播对白，以及可直接复制到即梦网页端的提示词）。`
       )
@@ -1932,6 +2059,44 @@ export function AiChat({
     reader.readAsDataURL(file)
   }
 
+  useEffect(() => {
+    const el = textareaRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${Math.min(156, Math.max(42, el.scrollHeight))}px`
+  }, [input])
+
+  function getSessionTitleParts(s: AiChatSession): { dateBadge: string; topic: string } {
+    const firstAssistant = s.messages.find((m) => m.role === 'assistant')?.content
+    const normalized = isBoilerplateSessionTitle(s.title)
+      ? deriveSmartSessionTitle({
+          createdAt: s.createdAt,
+          userContent: s.messages[0]?.content || '',
+          attachments: s.messages[0]?.attachments,
+          assistantReply: firstAssistant
+        })
+      : s.title
+    const match = normalized.match(/^(\d{2}-\d{2})\s*[·•|-]\s*(.+)$/)
+    if (match) {
+      return { dateBadge: match[1], topic: match[2].trim() }
+    }
+    return {
+      dateBadge: formatSessionDatePrefix(s.createdAt),
+      topic: normalized.trim() || '新对话'
+    }
+  }
+
+  function commitSessionRename(s: AiChatSession): void {
+    const { dateBadge, topic } = getSessionTitleParts(s)
+    const nextTopic = editingTitle.trim()
+    setEditingSessionId(null)
+    if (!nextTopic || nextTopic === topic) return
+    void api().aiChatPatchSession(s.id, {
+      title: `${dateBadge} · ${nextTopic}`,
+      customTitle: true
+    })
+  }
+
   async function sendTurnWithPayload(
     rawText: string,
     attachmentsList: AiChatAttachment[]
@@ -1947,11 +2112,14 @@ export function AiChat({
 
     const defaultVideoPrompt =
       '请先自动判断这个视频属于「口播型」还是「剧情/AI短剧型」，提取对应的口播文案和镜头脚本，再给我 5 个改编创意方向（70% 结合我们现有吸量卖点，30% 你自由发挥）。'
+    const defaultRefImagePrompt =
+      '请帮我分析这张平面参考图，提取原图文案，结合当前项目卖点给出可替换的高转化文案方案，并分析画面角色适合替换成角色图集里的哪类角色。'
+    const defaultCharPrompt =
+      '我选好了出镜角色参考图，请结合当前项目吸量卖点，生成可直接复制到即梦网页端的脚本（含口播与动作）。'
+    const hasVideo = attachmentsList.some((a) => a.kind === 'video')
+    const hasRefImage = attachmentsList.some((a) => a.kind === 'image' && !a.characterTag)
     const finalContent =
-      text ||
-      (attachmentsList.some((a) => a.kind === 'video')
-        ? defaultVideoPrompt
-        : '请根据我上传的参考图和当前项目背景进行处理。')
+      text || (hasVideo ? defaultVideoPrompt : hasRefImage ? defaultRefImagePrompt : defaultCharPrompt)
 
     const quoteToSend = quotedText || undefined
 
@@ -2073,12 +2241,12 @@ export function AiChat({
         <textarea
           ref={textareaRef}
           className="gpt-textarea"
-          placeholder="直接拖入视频提取文案，或输入需要本地化 / 改脚本的内容…"
+          placeholder="拖入视频提取文案与分镜，或拖入参考图分析改文案与替换角色…"
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}
-          rows={2}
+          rows={1}
         />
 
         <div className="gpt-composer-bar">
@@ -2203,7 +2371,7 @@ export function AiChat({
     >
       {draggingOver && (
         <div className="gpt-drop-mask">
-          <div className="gpt-drop-card">松手添加参考视频（自动提取文案与关键帧）、角色图或字幕</div>
+          <div className="gpt-drop-card">松手添加参考视频（提取文案与分镜）、平面参考图（改文案 + 换角色）或字幕</div>
         </div>
       )}
 
@@ -2611,7 +2779,11 @@ export function AiChat({
                     onClick={() => void confirmSelectedCharacters()}
                     type="button"
                   >
-                    {charModalHookPrompt ? '确认角色并生成即梦脚本' : `添加所选角色 (${selectedCharCount})`}
+                    {charModalHookPrompt
+                      ? /改图|海报|平面/.test(charModalHookPrompt)
+                        ? '确认角色并生成改图方案'
+                        : '确认角色并生成即梦脚本'
+                      : `添加所选角色 (${selectedCharCount})`}
                   </button>
                 </div>
               </div>
@@ -2637,31 +2809,61 @@ export function AiChat({
               <div className="gpt-session-label">对话列表</div>
               {sessions.map((s) => {
                 const running = s.runState === 'thinking' || s.runState === 'streaming'
+                const { dateBadge, topic } = getSessionTitleParts(s)
+                const isEditing = editingSessionId === s.id
                 return (
                   <div
                     key={s.id}
                     className={`gpt-session-item ${s.id === activeSessionId ? 'active' : ''}`}
                     onClick={() => setActiveSessionId(s.id)}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation()
+                      setEditingSessionId(s.id)
+                      setEditingTitle(topic)
+                    }}
+                    title={`${dateBadge} · ${topic}（双击可重命名）`}
                   >
-                    <span className="gpt-session-title">{s.title}</span>
+                    <span className="gpt-session-date">{dateBadge}</span>
+                    {isEditing ? (
+                      <input
+                        className="gpt-session-rename-input"
+                        autoFocus
+                        value={editingTitle}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) => setEditingTitle(e.target.value)}
+                        onBlur={() => commitSessionRename(s)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault()
+                            commitSessionRename(s)
+                          } else if (e.key === 'Escape') {
+                            setEditingSessionId(null)
+                          }
+                        }}
+                      />
+                    ) : (
+                      <span className="gpt-session-title">{topic}</span>
+                    )}
                     {running ? (
                       <span className="gpt-session-running">
                         <Loader2 size={11} className="spin" />
                         {s.runState === 'thinking' ? '思考中' : '生成中'}
                       </span>
                     ) : (
-                      <button
-                        className="gpt-session-del"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          if (activeSessionId === s.id) setActiveSessionId(null)
-                          void api().aiChatDeleteSession(s.id)
-                        }}
-                        title="删除"
-                        type="button"
-                      >
-                        <Trash2 size={13} />
-                      </button>
+                      !isEditing && (
+                        <button
+                          className="gpt-session-del"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            if (activeSessionId === s.id) setActiveSessionId(null)
+                            void api().aiChatDeleteSession(s.id)
+                          }}
+                          title="删除"
+                          type="button"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      )
                     )}
                   </div>
                 )
@@ -2764,9 +2966,18 @@ export function AiChat({
 
                   const msgRunning = msg.status === 'thinking' || msg.status === 'streaming'
                   const { cleanContent, hooks } = splitContentAndHooks(msg.content)
+                  const isImageReply =
+                    !/【口播型|【剧情/.test(cleanContent) &&
+                    (/【平面参考图|原图文案|改图提示词|角色替换建议|海报版式/.test(cleanContent) ||
+                      hooks.some(
+                        (h) =>
+                          h.kind === 'pick_image' &&
+                          /角色.*(?:图|海报|平面|重绘|改图)|挑角色替换画面/.test(h.label + h.prompt)
+                      ))
                   const isDramaReply =
-                    hooks.some((h) => h.kind === 'pick_image' && /方向\s*\d/.test(h.label)) ||
-                    (!/【口播型/.test(cleanContent) && /【剧情/.test(cleanContent))
+                    !isImageReply &&
+                    (hooks.some((h) => h.kind === 'pick_image' && /方向\s*\d/.test(h.label)) ||
+                      (!/【口播型/.test(cleanContent) && /【剧情/.test(cleanContent)))
                   const hasDirectionCards =
                     /(?:^|\n)\s*(?:#{1,6}\s+|\*\*)?(?:🔥|✨|💡|🎯|🎬|🚀|⚡)?\s*方向\s*[1-9]\s*[:：\-—·.\s]+/u.test(
                       cleanContent
@@ -2806,10 +3017,17 @@ export function AiChat({
                           <MarkdownView
                             content={cleanContent}
                             isDramaReply={isDramaReply}
+                            isImageReply={isImageReply}
                             onSelectDirection={
                               !msgRunning
-                                ? (dirNum, title, drama) =>
-                                    void triggerDirectionFromCard(dirNum, title, drama, hooks)
+                                ? (dirNum, title, drama, imgMode) =>
+                                    void triggerDirectionFromCard(
+                                      dirNum,
+                                      title,
+                                      drama,
+                                      imgMode,
+                                      hooks
+                                    )
                                 : undefined
                             }
                             onPickCharacterForDirection={
@@ -2817,6 +3035,15 @@ export function AiChat({
                                 ? (dirNum, title) =>
                                     void openCharacterModal(
                                       `我选了【方向 ${dirNum}：${title}】并附上了角色参考图，请结合该角色输出可直接复制到即梦网页端的提示词与口播脚本。`
+                                    )
+                                : undefined
+                            }
+                            onImageCopyOnlyForDirection={
+                              !msgRunning
+                                ? (dirNum, title) =>
+                                    void sendTurnWithPayload(
+                                      `按【方向 ${dirNum}：${title}】帮我输出完整的改编分层平面文案（主标题/副标题/利益点角标/CTA按钮）及 EN/TH/ID/MS/ZH-TW 五语本地化对照表。`,
+                                      pendingAttachments
                                     )
                                 : undefined
                             }
@@ -2868,10 +3095,6 @@ export function AiChat({
                       {/* Interactive Next-Step Hooks (rendered on the latest completed assistant turn) */}
                       {!msgRunning && isLastMessage && visibleHooks.length > 0 && (
                         <div className="gpt-hooks-wrap">
-                          <span className="gpt-hooks-label">
-                            <Sparkles size={12} />
-                            下一步你可以：
-                          </span>
                           <div className="gpt-hooks-list">
                             {visibleHooks.map((hk, hi) => (
                               <button

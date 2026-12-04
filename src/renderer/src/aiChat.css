@@ -105,6 +105,36 @@
   box-sizing: border-box;
 }
 
+/* Sleek 6px Studio Scrollbars (replaces clunky 16px Windows classic scrollbar + arrows) */
+.gpt-root ::-webkit-scrollbar,
+.ag-settings-mask ::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.gpt-root ::-webkit-scrollbar-button,
+.ag-settings-mask ::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.gpt-root ::-webkit-scrollbar-track,
+.ag-settings-mask ::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.gpt-root ::-webkit-scrollbar-thumb,
+.ag-settings-mask ::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.14);
+  border-radius: 999px;
+}
+
+.gpt-root ::-webkit-scrollbar-thumb:hover,
+.ag-settings-mask ::-webkit-scrollbar-thumb:hover {
+  background: rgba(0, 0, 0, 0.28);
+}
+
 /* Left Sidebar — Clean ChatGPT / Linear style */
 .gpt-sidebar {
   width: 228px;
@@ -177,12 +207,12 @@
 
 .gpt-session-item {
   height: 36px;
-  padding: 0 10px;
+  padding: 0 9px;
   border-radius: 9px;
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 13px;
+  gap: 7px;
+  font-size: 12.8px;
   color: #52525b;
   cursor: pointer;
   transition: background 0.12s ease, color 0.12s ease;
@@ -197,7 +227,24 @@
 .gpt-session-item.active {
   background: #ececf1;
   color: #111111;
-  font-weight: 500;
+  font-weight: 550;
+}
+
+.gpt-session-date {
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: #8e8ea0;
+  background: rgba(0, 0, 0, 0.042);
+  padding: 1.5px 5.5px;
+  border-radius: 5px;
+  flex-shrink: 0;
+  letter-spacing: -0.01em;
+}
+
+.gpt-session-item.active .gpt-session-date {
+  background: rgba(0, 0, 0, 0.075);
+  color: #3f3f46;
 }
 
 .gpt-session-title {
@@ -206,6 +253,20 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.gpt-session-rename-input {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid #2563eb;
+  background: #ffffff;
+  font-size: 12.5px;
+  color: #111111;
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.12);
 }
 
 /* Live running indicator in sidebar! */
@@ -286,9 +347,10 @@
   transition: background 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
 }
 
-.ag-quota-trigger-pill:hover {
-  background: rgba(0, 0, 0, 0.045);
-  border-color: rgba(0, 0, 0, 0.06);
+.ag-quota-trigger-pill:hover,
+.ag-quota-trigger-pill.active {
+  background: rgba(0, 0, 0, 0.05);
+  border-color: rgba(0, 0, 0, 0.075);
 }
 
 .ag-quota-trigger-pill:active {
@@ -302,16 +364,10 @@
   flex-shrink: 0;
 }
 
-.ag-quota-trigger-usd {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: #18181b;
-  letter-spacing: -0.01em;
-}
-
 .ag-quota-trigger-muted {
-  font-size: 11px;
-  color: #8e8ea0;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #52525b;
 }
 
 .ag-quota-trigger-bind {
@@ -1028,20 +1084,11 @@
 
 /* Interactive Next-Step Hook Pills — Restrained & Clean */
 .gpt-hooks-wrap {
-  margin-top: 8px;
+  margin-top: 4px;
   display: flex;
   flex-direction: column;
   gap: 6px;
   width: 100%;
-}
-
-.gpt-hooks-label {
-  font-size: 11px;
-  font-weight: 500;
-  color: #a1a1aa;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
 }
 
 .gpt-hooks-list {
@@ -1091,6 +1138,12 @@
   align-items: center;
   gap: 4px;
   margin-top: 2px;
+  opacity: 0.68;
+  transition: opacity 0.16s ease;
+}
+
+.gpt-turn.assistant:hover .gpt-turn-actions {
+  opacity: 1;
 }
 
 .gpt-act-btn {
@@ -1706,6 +1759,41 @@
   font-variant-numeric: tabular-nums;
 }
 
+.ai-md-codeactions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.ai-md-sub-btn {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid rgba(37, 99, 235, 0.22);
+  background: #f5f8ff;
+  color: #1d4ed8;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: all 0.14s ease;
+}
+
+.ai-md-sub-btn:hover {
+  background: #eaf1ff;
+  border-color: rgba(37, 99, 235, 0.42);
+}
+
+.ai-md-sub-btn.active {
+  background: #18181b;
+  border-color: #18181b;
+  color: #ffffff;
+}
+
 .ai-md-copy-btn {
   height: 24px;
   padding: 0 9px;
@@ -1744,6 +1832,16 @@
   color: #18181b;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.ai-md-codeblock pre.short-subs-mode {
+  font-family: ui-monospace, SFMono-Regular, "SF Pro Display", "Segoe UI", Consolas, monospace;
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  line-height: 1.82;
+  color: #111113;
+  background: #fcfcfd;
 }
 
 .ai-md-table-wrap {

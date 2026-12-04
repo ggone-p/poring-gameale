@@ -13,6 +13,10 @@ import {
   DEFAULT_CHAT_BASE_URL,
   DEFAULT_PLAYBOOK_DIR,
   MODEL_SLOT_META,
+  deriveSmartSessionTitle,
+  extractAiTitleTag,
+  formatSessionDatePrefix,
+  isBoilerplateSessionTitle,
   type AiCharacterAsset,
   type AiChatAttachment,
   type AiChatMessage,
@@ -304,17 +308,34 @@ async function ensureHarnessLoaded(): Promise<void> {
   if (harnessInitialized) return
   harnessInitialized = true
   const loaded = await readJsonSafe<AiChatSession[]>(userDataFile('ai-chat-sessions.json'), [])
-  // Clean up any stale runState from previous process exit
-  sessionsStore = loaded.map((s) => ({
-    ...s,
-    projectId: s.projectId || 'ro-go',
-    runState: 'idle',
-    messages: s.messages.map((m) =>
-      m.status === 'thinking' || m.status === 'streaming'
-        ? { ...m, status: m.content ? 'stopped' : 'error', error: m.content ? undefined : '上次会话意外中断' }
-        : m
-    )
-  }))
+  // Clean up any stale runState and auto-beautify legacy boilerplate titles
+  sessionsStore = loaded.map((s) => {
+    const firstUser = s.messages.find((m) => m.role === 'user')
+    const firstAssistant = s.messages.find((m) => m.role === 'assistant' && m.content)
+    const shouldUpgradeTitle =
+      !s.customTitle &&
+      (isBoilerplateSessionTitle(s.title) || !/^\d{2}-\d{2}\s*·/.test(s.title || ''))
+    const upgradedTitle = shouldUpgradeTitle
+      ? deriveSmartSessionTitle({
+          createdAt: s.createdAt,
+          userContent: firstUser?.content,
+          attachments: firstUser?.attachments,
+          assistantReply: firstAssistant?.content
+        })
+      : s.title
+
+    return {
+      ...s,
+      title: upgradedTitle,
+      projectId: s.projectId || 'ro-go',
+      runState: 'idle',
+      messages: s.messages.map((m) =>
+        m.status === 'thinking' || m.status === 'streaming'
+          ? { ...m, status: m.content ? 'stopped' : 'error', error: m.content ? undefined : '上次会话意外中断' }
+          : m
+      )
+    }
+  })
   cachedQuota = await fetchQuotaInfo()
 }
 
@@ -887,22 +908,41 @@ async function executeBackgroundRun(
     await recordUsage(estimatedTokens)
     await fetchQuotaInfo()
 
-    updateSessionInStore(sessionId, (s) => ({
-      ...s,
-      runState: 'idle',
-      updatedAt: Date.now(),
-      messages: s.messages.map((m) =>
-        m.id === assistantMsgId
-          ? {
-              ...m,
-              status: 'done',
-              thinkingMs: m.thinkingMs ?? (firstContentAt ? firstContentAt - startedAt : totalElapsed),
-              elapsedMs: totalElapsed,
-              usage: reportedUsage ?? m.usage
-            }
-          : m
-      )
-    }))
+    updateSessionInStore(sessionId, (s) => {
+      const targetMsg = s.messages.find((m) => m.id === assistantMsgId)
+      const aiTopic = targetMsg?.content ? extractAiTitleTag(targetMsg.content) : undefined
+      let nextTitle = s.title
+      if (!s.customTitle && targetMsg?.content) {
+        if (aiTopic) {
+          nextTitle = `${formatSessionDatePrefix(s.createdAt)} · ${aiTopic.slice(0, 15)}`
+        } else if (isBoilerplateSessionTitle(s.title)) {
+          const firstUser = s.messages.find((m) => m.role === 'user')
+          nextTitle = deriveSmartSessionTitle({
+            createdAt: s.createdAt,
+            userContent: firstUser?.content,
+            attachments: firstUser?.attachments,
+            assistantReply: targetMsg.content
+          })
+        }
+      }
+      return {
+        ...s,
+        title: nextTitle,
+        runState: 'idle',
+        updatedAt: Date.now(),
+        messages: s.messages.map((m) =>
+          m.id === assistantMsgId
+            ? {
+                ...m,
+                status: 'done',
+                thinkingMs: m.thinkingMs ?? (firstContentAt ? firstContentAt - startedAt : totalElapsed),
+                elapsedMs: totalElapsed,
+                usage: reportedUsage ?? m.usage
+              }
+            : m
+        )
+      }
+    })
     broadcastHarnessSync(true)
     await persistSessionsToDisk()
   } catch (error) {
@@ -1135,10 +1175,11 @@ export function registerAiChatHandlers(): void {
       }))
     } else {
       targetSessionId = `s-${now}`
-      const cleanTitle =
-        payload.content.replace(/\s+/g, ' ').slice(0, 20) ||
-        payload.attachments?.[0]?.name?.slice(0, 20) ||
-        '新对话'
+      const cleanTitle = deriveSmartSessionTitle({
+        createdAt: now,
+        userContent: payload.content,
+        attachments: payload.attachments
+      })
       const created: AiChatSession = {
         id: targetSessionId,
         title: cleanTitle,
