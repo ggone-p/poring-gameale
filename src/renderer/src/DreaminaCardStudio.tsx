@@ -14,6 +14,7 @@ import {
   Volume2,
   WandSparkles
 } from 'lucide-react'
+import { extractSpokenDialogueFromVoicePrompt } from '../../shared/aiChat'
 import type {
   DreaminaJobState,
   DreaminaModelItem,
@@ -45,8 +46,11 @@ export function detectDreaminaCardKind(
   ) {
     return 'video'
   }
-  if (/配音|口播|复制稿|台词|旁白|TTS/i.test(cardTitle) && code.trim().length >= 8) {
-    return 'tts'
+  if (
+    /即梦语音|语音配音|配音|口播|复制稿|台词|旁白|TTS/i.test(cardTitle) ||
+    /【声音与口播风格】/.test(code)
+  ) {
+    if (code.trim().length >= 8) return 'tts'
   }
   return null
 }
@@ -383,13 +387,15 @@ export function DreaminaCardStudio({
     setBusyLocal(true)
     setLocalErr('')
     try {
+      const effectivePrompt =
+        kind === 'tts' ? extractSpokenDialogueFromVoicePrompt(code) : code
       await api().dreaminaPrepareJob({
         taskKey: fullTaskKey,
         sessionId,
         sessionTitle,
         kind,
         title: `${cardTitle}`,
-        prompt: code,
+        prompt: effectivePrompt,
         model: kind === 'tts' ? undefined : currentModelObj?.model || undefined,
         mode: currentModeObj?.name || undefined,
         ratio: selectedRatio || undefined,

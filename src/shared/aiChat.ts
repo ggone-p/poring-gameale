@@ -99,6 +99,7 @@ export type PromptModuleId =
   | 'video_extract'
   | 'image_adapt'
   | 'dreamina_oral'
+  | 'voiceover_preset'
   | 'dreamina_drama'
   | 'localization'
 
@@ -387,23 +388,44 @@ export const BUILTIN_PROMPT_MODULES: PromptModuleDefinition[] = [
     id: 'dreamina_oral',
     title: '口播改编与即梦直播前贴规范',
     badge: '口播',
-    description: '纯净配音复制稿置顶，分段对照收进折叠栏；支持一键拆分 ≤3 词全大写无标点短字幕。',
+    description: '置顶交付带【声音与口播风格】+【台词内容】的即梦语音提示词卡；支持一键转 ≤3 词全大写短字幕。',
     defaultContent: [
       '==================== 三、纯口播改编 & 即梦真人直播前贴规范 ====================',
-      '### 1. 纯口播型改编（核心复制稿置顶，对照表可折叠）',
-      '- **最顶部先直接交付 ` ```text:改编口播纯净复制稿 ` 代码块**（地道玩家口语，18s 控制在约 70 词防吞尾词，可直接复制去配音/TTS，卡片右上角自带一键转 ≤3 词全大写短字幕功能）。',
+      '### 1. 纯口播型改编（即梦语音提示词卡置顶，对照表可折叠）',
+      '- **最顶部直接交付 ` ```text:即梦语音配音提示词（直接复制） ` 代码块**（严格采用下方「即梦语音与口播配音预设」的两段式结构：`【声音与口播风格】` + `【台词内容（带语气与停顿节奏）】`，18s 控制在约 65～75 词防吞尾词；卡片右上角自带一键提取纯台词转 ≤3 词全大写短字幕与即梦配音功能）。',
       '- 紧接着用 `:::collapse 分段中英对照与剪辑配画建议` 与 `:::` 包裹：前 3 秒重音提示 + 分段对照表（`时间段 | 英文地道口播 | 中文意思 | 建议实机配画`）。',
-      '- **底部 `<<<HOOKS` 必带短字幕分行、配音配乐与真人前贴钩子**：',
-      '  - `字幕分行（全大写 · ≤3词 · 无标点） | send:请把上面的口播文案拆分成剪映短字幕：全部英文大写（ALL CAPS）、每行严格不超过 3 个单词、去掉一切标点符号，放进可复制代码块。`',
-      '  - `生成配音与配乐提示词（直接即梦开跑） | send:请根据上面的定稿文案，分别输出 1 个 \`\`\`text:即梦配音纯净台词稿\`\`\` 代码块和 1 个 \`\`\`text:即梦BGM配乐生成提示词\`\`\` 代码块，方便我直接在卡片上选音色和模型一键跑出音频。`',
+      '- **底部 `<<<HOOKS` 必带短字幕分行、声线微调与真人前贴钩子**：',
+      '  - `字幕分行（全大写 · ≤3词 · 无标点） | send:请把上面的口播台词拆分成剪映短字幕：全部英文大写（ALL CAPS）、每行严格不超过 3 个单词、去掉一切标点符号，放进可复制代码块。`',
+      '  - `换女声/更亢奋主播声线重出语音提示词 | send:请把上面的【声音与口播风格】调整为更有感染力的年轻美式女主播（亲切高能量安利感），并同步微调台词停顿重音。`',
       '  - `配真人主播前贴（选角色图出即梦脚本） | pick_image:请用我选的角色参考图，将上面的改编口播写成即梦网页端 16:9 真实 Webcam 直播前贴脚本。`',
       '  - `前 3 秒钩子再狠一点 | send:请把前 3 秒开场钩子改得更有悬念和冲击力，保持其余卖点紧凑。`',
-      '  - `翻译成多语言（TH/ID/MY/ZH） | send:请将上面的改编口播本地化为 TH、ID、MY、ZH（台湾繁中），注意泰语保留常用英文 RO 专名。`',
+      '  - `翻译成多语言（TH/ID/MY/ZH） | send:请将上面的改编口播本地化为 TH、ID、MY、ZH（台湾繁中），同步适配对应语种年轻主播的【声音与口播风格】，注意泰语保留常用英文 RO 专名。`',
       '',
       '### 2. 单人直播前贴即梦口播规范（去影棚 AI 塑料感）',
-      '- **最顶部直接给完整的 ` ```text:即梦网页端提示词（直播前贴直接复制） ` 代码块**（切记把 `【画面设置】`、全部 `对白/动作`、`【声音要求】` 统统放进同一个代码块内，不要散落在外！）；紧接再给一个单独的 ` ```text:改编口播纯净复制稿 ` 方便配音或一键转短字幕！',
+      '- **最顶部直接给完整的 ` ```text:即梦网页端提示词（直播前贴直接复制） ` 代码块**（切记把 `【画面设置】`、全部 `对白/动作`、`【声音要求】` 统统放进同一个代码块内，不要散落在外！）；紧接再给一个单独的 ` ```text:即梦语音配音提示词（直接复制） ` 方便单独生成配音或一键转短字幕！',
       '- 画幅与构图：`16:9 横屏，约 18 秒固定中近景一镜到底（人物居中偏下，头顶预留充足空间方便后期裁切 9:16 竖屏）`；超过 18 秒按换气点拆 Part 1 / Part 2。',
       '- 去 AI 质感铁律：写明 `真实桌面电脑摄像头（Webcam）或手机前置直拍直播质感，普通自动曝光，正前方屏幕反光配日常顶光，广角深景深生活化普通房间背景`，**严禁出现影棚柔光、电影级 4K、浅景深虚化等词**；每段先写 `对白：` 再写松弛日常微 `动作：`。'
+    ].join('\n')
+  },
+  {
+    id: 'voiceover_preset',
+    title: '即梦语音与口播配音预设',
+    badge: '配音',
+    description: '即梦语音黄金两段式模板（【声音与口播风格】+【台词内容（带语气与停顿节奏）】），可在设置中随时微调默认声线。',
+    defaultContent: [
+      '==================== 四、即梦语音 / 口播配音提示词黄金预设 ====================',
+      '凡是输出纯口播改编稿，或用户要求生成「即梦语音 / 配音提示词」时，**必须参照以下验证效果最佳的两段式模板输出 ` ```text:即梦语音配音提示词（直接复制） ` 代码块**，并根据当前素材卖点、角色与情绪做针对性微调：',
+      '',
+      '【参考黄金范式】',
+      '【声音与口播风格】',
+      '纯正自然的年轻美式男性口音（Gen-Z / Millennial 游戏主播风格），非播音腔、非广告配音腔，像在直播间跟朋友聊天安利一样真实。语速偏快但咬字清晰，节奏紧凑有呼吸感，句子之间停顿自然不做作，在情绪转折和核心卖点处加重语气并带轻微上扬音调。人声贴耳清晰（桌面电容麦收音质感）。',
+      '',
+      '【台词内容（带语气与停顿节奏）】',
+      '"Back in old R-O... you had to manually grind mobs every single day just to level up, and spam potions while kiting every boss. Now? Ragnarok: GO changes everything! Classic jobs are back—and it\'s completely hands-free! Just leave your phone on your desk at work... with maxed-out attack speed, it auto-clears mobs non-stop! No grind, no pay-to-win, pure fun—the exact R-O veterans always wanted! Tap the ad to play now, and grab 4,000 FREE draws!"',
+      '',
+      '【根据素材动态微调规则】',
+      '1. **声线与情绪贴合素材**：默认采用上述「年轻美式游戏主播聊天安利风 + 桌面电容麦贴耳质感（拒绝播音腔/广告腔）」。若素材绑定了女性角色（如 `@卡普拉`、`@恶魔女仆`）则切换为年轻美式女性游戏主播口音；若素材是老玩家痛点对比，标注「开场略带怀旧吐槽感，转折处突然提气兴奋上扬」；若是高燃满攻速爽片，标注「语速干脆利落、多巴胺爽感拉满」。',
+      '2. **台词韵律符号标注**：台词外层加英文双引号 `"..."`；在痛点铺垫与悬念处用 `...` 留出自然呼吸气口，转折反问用 `Now?` / `Wait—`，爽点爆发句尾用 `!`，核心福利词用全大写（如 `FREE`、`ZERO`）提示重读，缩写 `RO` 在台词里写作 `R-O` 防止被误拼读成单词。'
     ].join('\n')
   },
   {
@@ -412,15 +434,15 @@ export const BUILTIN_PROMPT_MODULES: PromptModuleDefinition[] = [
     badge: '短剧',
     description: '即梦提示词复制卡置顶，分镜总览表收进折叠抽屉；@角色防变脸、切镜 >30°、发音锁死。',
     defaultContent: [
-      '==================== 四、带镜头的剧情短剧改编（即梦复制卡置顶 + 分镜表折叠） ====================',
+      '==================== 五、带镜头的剧情短剧改编（即梦复制卡置顶 + 分镜表折叠） ====================',
       '- 开头仅用 1 行极简注明角色替换关系（如：`角色映射：新手主角 → @初心者 · 挑衅恶霸 → @盗贼 · 满级大佬 → @剑士`）。',
       '- **紧接着直接置顶输出完整的 ` ```text:即梦网页端提示词（直接复制） ` 纯净代码块**（`【角色引用】`、分镜动作与 `【声音要求】` 全部包在该代码块内；代码块内严禁出现分屏、1.2x 加速、花字、BGM、尾板！）：',
       '  - `【角色引用】`：开头集中映射 `@角色名`（外貌服饰均以参考图为准），**下方动作正文内严禁重复描写参考图已有的五官与固定服饰词（防中途变脸变形），只写本镜动作与状态增量（如淋湿湿发须在后续镜头显式重申）！**',
       '  - 多镜切镜铁律：每段首句写死 `明确切镜至[新景别+新机位]`（相邻镜头角度差 `>30°`），严格按 `初始位置 → 接触受力 → 运动轨迹 → 落点结果` 写清物理因果。',
       '  - `【声音要求】`：自然清晰人声收音，全程不加 BGM；强制发音标注：`Ragnarok: GO` 的 `GO` 读英文单词 `go`（/ɡoʊ/ 连读，禁拆读 G-O）；`RO / AFK / MVP` 按字母拼读；`Thief` 标 `/θiːf/`（禁读 safe）；`ASPD 193` 写 `attack speed one ninety-three`；`Zeny /ˈzɛni/` 禁译 Gold。',
-      '- 若含英文口播/台词，紧接附一个 ` ```text:全片口播/台词纯净复制稿 ` 方便一键转短字幕与配音。',
+      '- 若含英文口播/旁白，紧接附一个遵循「即梦语音预设」两段式的 ` ```text:即梦语音配音提示词（直接复制） ` 代码块，方便单独配音或一键转短字幕。',
       '- **将《改编分镜与口播对照总览表》放进 `:::collapse 分镜动作与口播对照总览表` ... `:::` 折叠块中**。',
-      '- 底部挂迭代钩子：`字幕分行（全大写 · ≤3词 · 无标点） | send:请把本片台词拆分成剪映短字幕：全部英文大写、每行严格不超过 3 个单词、去掉一切标点符号，放进可复制代码块。`、`生成独立配音与BGM提示词 | send:请根据本片脚本，分别输出 \`\`\`text:即梦配音纯净台词稿\`\`\` 代码块与 \`\`\`text:即梦BGM配乐生成提示词\`\`\` 代码块，方便我直接点卡片即梦按钮生成音频。`、`微调某一镜的动作或台词`、`换其他角色模板重新匹配 | pick_image:...`、`将台词本地化为多语言（TH/ID/MY/ZH）`。'
+      '- 底部挂迭代钩子：`字幕分行（全大写 · ≤3词 · 无标点） | send:请把本片台词拆分成剪映短字幕：全部英文大写、每行严格不超过 3 个单词、去掉一切标点符号，放进可复制代码块。`、`生成独立即梦语音配音与BGM提示词 | send:请按【声音与口播风格】+【台词内容（带语气与停顿节奏）】预设格式输出即梦语音配音提示词卡，并附带 BGM 配乐提示词卡。`、`微调某一镜的动作或台词`、`换其他角色模板重新匹配 | pick_image:...`、`将台词本地化为多语言（TH/ID/MY/ZH）`。'
     ].join('\n')
   },
   {
@@ -429,7 +451,7 @@ export const BUILTIN_PROMPT_MODULES: PromptModuleDefinition[] = [
     badge: '本地化',
     description: '多语言纯净复制块置顶，对照表折叠；剪映短字幕严格全大写、每行 ≤3 词、零标点。',
     defaultContent: [
-      '==================== 五、多语言本地化 & 剪映短字幕规范 ====================',
+      '==================== 六、多语言本地化 & 剪映短字幕规范 ====================',
       '- **多语言本地化**（EN / ZH台湾繁中 / TH / ID / MY / KR / PT）：',
       '  - **最顶部直接给 ` ```text:多语言可复制文本 ` 代码块**（若输入带 `【01】【02】` 序号则严格保持相同全角序号与行数，方便直接批量贴入图层）；',
       '  - 对照表与词汇说明放进 `:::collapse 多语言逐句对照表与本地化说明` ... `:::` 折叠块中；',
@@ -557,16 +579,40 @@ export function deriveSmartSessionTitle(params: {
 }
 
 /**
+ * Extracts pure spoken dialogue lines when given a two-part Dreamina voiceover prompt
+ * (e.g. 【声音与口播风格】... + 【台词内容（带语气与停顿节奏）】"...")
+ */
+export function extractSpokenDialogueFromVoicePrompt(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed) return ''
+  const scriptHeaderMatch = /【\s*(?:台词内容|口播台词|配音台词|台词正文)[^】]*】\s*([\s\S]+)$/u.exec(trimmed)
+  if (scriptHeaderMatch?.[1]) {
+    return scriptHeaderMatch[1]
+      .trim()
+      .replace(/^["“「『]+|["”」』]+$/gu, '')
+      .trim()
+  }
+  if (/【\s*声音与口播风格\s*】/u.test(trimmed)) {
+    const quotedBlocks = Array.from(trimmed.matchAll(/"([^"]{12,})"/g)).map((m) => m[1].trim())
+    if (quotedBlocks.length > 0) return quotedBlocks.join('\n')
+  }
+  return trimmed
+}
+
+/**
  * Rhythm-aware CapCut / 剪映 short subtitle formatter:
+ * - Automatically strips 【声音与口播风格】 metadata if present
  * - ALL CAPS
  * - Strictly <= 3 words per line (balanced 2+2 instead of 3+1 orphans)
  * - Zero punctuation marks
  */
 export function formatCapCutShortSubtitles(raw: string): string {
-  if (!raw.trim()) return ''
-  // Join commas inside numbers (4,000 -> 4000) and keep "Ragnarok: GO" together
-  const normalized = raw
+  const dialogueOnly = extractSpokenDialogueFromVoicePrompt(raw)
+  if (!dialogueOnly.trim()) return ''
+  // Join commas inside numbers (4,000 -> 4000), collapse phonetic R-O -> RO, and keep "Ragnarok: GO" together
+  const normalized = dialogueOnly
     .replace(/(\d),(\d)/g, '$1$2')
+    .replace(/\bR-O\b/gi, 'RO')
     .replace(/Ragnarok:\s*GO/gi, 'Ragnarok GO')
     // Strip speaker/stage labels if user toggles on a dialogue block
     .replace(/^\s*(?:对白|台词|口播|Voiceover|VO)\s*[:：]\s*/gim, '')
