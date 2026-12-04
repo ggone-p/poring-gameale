@@ -28,6 +28,7 @@ import {
   Quote,
   RefreshCw,
   RotateCcw,
+  Search,
   Settings,
   Sparkles,
   Square,
@@ -72,6 +73,8 @@ const PRESET_ROLE_TARGETS = [
   '主角 / 新手玩家',
   '反派 / 挑衅恶霸',
   '满级大佬 / 救援队友',
+  'BOSS / 怪物对手',
+  '随行宠物 / 召唤物',
   '街头提问主持人',
   '受访玩家 / 路人'
 ]
@@ -1576,12 +1579,14 @@ export function AiChat({
   const [editingSessionId, setEditingSessionId] = useState<string | null>(null)
   const [editingTitle, setEditingTitle] = useState('')
 
-  // Character Reference Library Picker state
+  // Character Reference Library Picker state (supports multi-level nested folders + search)
   const [charModalOpen, setCharModalOpen] = useState(false)
   const [charModalHookPrompt, setCharModalHookPrompt] = useState<string>('')
   const [charAssets, setCharAssets] = useState<AiCharacterAsset[]>([])
+  const [charFolders, setCharFolders] = useState<string[]>([])
   const [charLoading, setCharLoading] = useState(false)
-  const [charCategory, setCharCategory] = useState<string>('全部')
+  const [charFolderPath, setCharFolderPath] = useState<string>('__ALL__')
+  const [charSearch, setCharSearch] = useState<string>('')
   const [selectedChars, setSelectedChars] = useState<
     Record<string, { asset: AiCharacterAsset; replaceTarget: string; customMode?: boolean }>
   >({})
@@ -1639,6 +1644,8 @@ export function AiChat({
       if (/初心者|新手|弱小玩家|低战力/.test(text)) fallback.push('被欺负的新手主角')
       if (/恶霸|反派|挑衅|高战力霸凌|肝帝/.test(text)) fallback.push('挑衅推人的恶霸反派')
       if (/大佬|满级|神装|救援/.test(text)) fallback.push('路过镇场的满级大佬')
+      if (/巴风特|黄金虫|天使波利|MVP|Boss|BOSS|怪物/.test(text)) fallback.push('BOSS / 怪物对手')
+      if (/神宠|宠物|召唤兽/.test(text)) fallback.push('随行宠物 / 召唤物')
       if (/主持人|街头提问|采访/.test(text)) fallback.push('街头提问主持人')
       if (/插队|路人/.test(text)) fallback.push('插队/围观路人')
       if (/【口播型视频】|口播主播/.test(text) && fallback.length === 0) {
@@ -1808,8 +1815,9 @@ export function AiChat({
   async function openCharacterModal(pendingHookPrompt = ''): Promise<void> {
     setCharModalHookPrompt(pendingHookPrompt)
     setSelectedChars({})
+    setCharSearch('')
     setCharModalOpen(true)
-    if (charAssets.length === 0) {
+    if (charAssets.length === 0 && charFolders.length === 0) {
       await reloadCharacterLibrary()
     }
   }
@@ -1817,8 +1825,15 @@ export function AiChat({
   async function reloadCharacterLibrary(): Promise<void> {
     setCharLoading(true)
     try {
-      const list = await api().aiChatListCharacters()
-      setCharAssets(list)
+      const uploader = api()
+      if (typeof uploader.aiChatGetCharacterLibrary === 'function') {
+        const lib = await uploader.aiChatGetCharacterLibrary()
+        setCharFolders(lib.folders || [])
+        setCharAssets(lib.assets || [])
+      } else {
+        const list = await uploader.aiChatListCharacters()
+        setCharAssets(list)
+      }
     } finally {
       setCharLoading(false)
     }
@@ -1844,15 +1859,29 @@ export function AiChat({
     setCharModalOpen(false)
     setParsingFiles(true)
     try {
+      const nameCounts = new Map<string, number>()
+      for (const e of entries) {
+        nameCounts.set(e.asset.name, (nameCounts.get(e.asset.name) || 0) + 1)
+      }
       const inspected = await api().aiChatInspectFiles(entries.map((e) => e.asset.path))
       const enriched = inspected.map((att) => {
         const match = entries.find((e) => e.asset.path === att.path)
         if (!match) return att
-        const styleSuffix = match.asset.category && match.asset.category !== '默认' ? `（${match.asset.category}风格）` : ''
+        const folderParts = (match.asset.folderPath || '').split('/').filter(Boolean)
+        const leafFolder = folderParts[folderParts.length - 1] || ''
+        const hasDuplicateName = (nameCounts.get(match.asset.name) || 0) > 1
+        const uniqueTag =
+          hasDuplicateName && leafFolder
+            ? `${match.asset.name}_${leafFolder}`
+            : match.asset.name
+        const styleSuffix =
+          match.asset.category && match.asset.category !== '根目录' && match.asset.category !== '默认'
+            ? `（${match.asset.category}）`
+            : ''
         return {
           ...att,
-          name: `@${match.asset.name}${styleSuffix}`,
-          characterTag: match.asset.name,
+          name: `@${uniqueTag}${styleSuffix}`,
+          characterTag: uniqueTag,
           replaceTarget: match.replaceTarget.trim() || undefined
         }
       })
@@ -2340,16 +2369,122 @@ export function AiChat({
     )
   }
 
-  const charCategories = useMemo(() => {
-    const set = new Set<string>(['全部'])
-    for (const item of charAssets) set.add(item.category)
+  const allCharFolders = useMemo(() => {
+    const set = new Set<string>(charFolders)
+    for (const item of charAssets) {
+      const fp =
+        item.folderPath ??
+        (item.category === '默认' || item.category === '根目录'
+          ? ''
+          : item.category
+              .split(' / ')
+              .map((s) => s.trim())
+              .filter(Boolean)
+              .join('/'))
+      if (!fp) continue
+      const parts = fp.split('/').filter(Boolean)
+      for (let i = 1; i <= parts.length; i++) {
+        set.add(parts.slice(0, i).join('/'))
+      }
+    }
     return Array.from(set)
-  }, [charAssets])
+  }, [charFolders, charAssets])
 
-  const filteredCharAssets = useMemo(
-    () => (charCategory === '全部' ? charAssets : charAssets.filter((c) => c.category === charCategory)),
-    [charAssets, charCategory]
+  const folderCounts = useMemo(() => {
+    const counts: Record<string, number> = { __ALL__: charAssets.length, __ROOT__: 0 }
+    for (const f of allCharFolders) counts[f] = 0
+    for (const item of charAssets) {
+      const fp =
+        item.folderPath ??
+        (item.category === '默认' || item.category === '根目录'
+          ? ''
+          : item.category
+              .split(' / ')
+              .map((s) => s.trim())
+              .filter(Boolean)
+              .join('/'))
+      if (!fp) {
+        counts.__ROOT__ = (counts.__ROOT__ || 0) + 1
+      } else {
+        const parts = fp.split('/').filter(Boolean)
+        for (let i = 1; i <= parts.length; i++) {
+          const prefix = parts.slice(0, i).join('/')
+          counts[prefix] = (counts[prefix] || 0) + 1
+        }
+      }
+    }
+    return counts
+  }, [charAssets, allCharFolders])
+
+  const topCharFolders = useMemo(
+    () => allCharFolders.filter((f) => !f.includes('/')),
+    [allCharFolders]
   )
+
+  const activeTopFolder =
+    charFolderPath === '__ALL__' || charFolderPath === '__ROOT__'
+      ? charFolderPath
+      : charFolderPath.split('/')[0]
+
+  const cascadingSubRows = useMemo(() => {
+    if (charFolderPath === '__ALL__' || charFolderPath === '__ROOT__') return []
+    const segs = charFolderPath.split('/').filter(Boolean)
+    const rows: Array<{
+      parentPath: string
+      parentLabel: string
+      selectedPath: string
+      children: Array<{ path: string; name: string }>
+    }> = []
+    for (let lvl = 0; lvl < segs.length; lvl++) {
+      const parentPath = segs.slice(0, lvl + 1).join('/')
+      const children = allCharFolders
+        .filter(
+          (f) =>
+            f.startsWith(parentPath + '/') &&
+            !f.slice(parentPath.length + 1).includes('/')
+        )
+        .map((f) => ({ path: f, name: f.slice(parentPath.length + 1) }))
+      if (children.length > 0) {
+        const selectedAtNext =
+          segs.length > lvl + 1 ? segs.slice(0, lvl + 2).join('/') : parentPath
+        rows.push({
+          parentPath,
+          parentLabel: segs[lvl],
+          selectedPath: selectedAtNext,
+          children
+        })
+      }
+    }
+    return rows
+  }, [charFolderPath, allCharFolders])
+
+  const filteredCharAssets = useMemo(() => {
+    const kw = charSearch.trim().toLowerCase()
+    return charAssets.filter((c) => {
+      const fp =
+        c.folderPath ??
+        (c.category === '默认' || c.category === '根目录'
+          ? ''
+          : c.category
+              .split(' / ')
+              .map((s) => s.trim())
+              .filter(Boolean)
+              .join('/'))
+      const inFolder =
+        charFolderPath === '__ALL__'
+          ? true
+          : charFolderPath === '__ROOT__'
+            ? !fp
+            : fp === charFolderPath || fp.startsWith(charFolderPath + '/')
+      if (!inFolder) return false
+      if (!kw) return true
+      return (
+        c.name.toLowerCase().includes(kw) ||
+        c.category.toLowerCase().includes(kw) ||
+        fp.toLowerCase().includes(kw)
+      )
+    })
+  }, [charAssets, charFolderPath, charSearch])
 
   const selectedCharCount = Object.keys(selectedChars).length
   const weekUsedUsd = quota?.weekUsedUsd ?? 0
@@ -2518,63 +2653,146 @@ export function AiChat({
         <div className="gpt-char-mask" onClick={() => setCharModalOpen(false)}>
           <div className="gpt-char-modal" onClick={(e) => e.stopPropagation()}>
             <div className="gpt-char-head">
-              <h3>选择角色参考图（可多选并指定替换角色）</h3>
-              <button
-                className="gpt-act-btn"
-                onClick={() => setCharModalOpen(false)}
-                type="button"
-              >
-                <X size={16} />
-              </button>
+              <div className="gpt-char-head-left">
+                <h3>选择角色 / 素材参考图</h3>
+                <span className="gpt-char-head-sub">支持跨多级目录多选并绑定替换角色</span>
+              </div>
+              <div className="gpt-char-head-right">
+                <div className="gpt-char-search">
+                  <Search size={13} className="gpt-char-search-icon" />
+                  <input
+                    placeholder="搜索角色 / MVP / 怪物…"
+                    value={charSearch}
+                    onChange={(e) => setCharSearch(e.target.value)}
+                  />
+                  {charSearch && (
+                    <button
+                      className="gpt-char-search-clear"
+                      onClick={() => setCharSearch('')}
+                      type="button"
+                    >
+                      <X size={11} />
+                    </button>
+                  )}
+                </div>
+                <button
+                  className="gpt-act-btn"
+                  onClick={() => setCharModalOpen(false)}
+                  type="button"
+                >
+                  <X size={16} />
+                </button>
+              </div>
             </div>
 
-            <div className="gpt-char-tabs">
-              <div className="gpt-char-tab-list">
-                {charCategories.map((cat) => (
+            <div className="gpt-char-nav-stack">
+              <div className="gpt-char-tabs">
+                <div className="gpt-char-tab-list">
                   <button
-                    key={cat}
-                    className={`gpt-char-tab ${charCategory === cat ? 'active' : ''}`}
-                    onClick={() => setCharCategory(cat)}
+                    className={`gpt-char-tab ${activeTopFolder === '__ALL__' ? 'active' : ''}`}
+                    onClick={() => setCharFolderPath('__ALL__')}
                     type="button"
                   >
-                    {cat}
+                    <span>全部</span>
+                    <em>{folderCounts.__ALL__ ?? 0}</em>
                   </button>
-                ))}
+                  {topCharFolders.map((topFolder) => (
+                    <button
+                      key={topFolder}
+                      className={`gpt-char-tab ${activeTopFolder === topFolder ? 'active' : ''}`}
+                      onClick={() => setCharFolderPath(topFolder)}
+                      type="button"
+                    >
+                      <span>{topFolder}</span>
+                      <em>{folderCounts[topFolder] ?? 0}</em>
+                    </button>
+                  ))}
+                  {(folderCounts.__ROOT__ ?? 0) > 0 && (
+                    <button
+                      className={`gpt-char-tab ${activeTopFolder === '__ROOT__' ? 'active' : ''}`}
+                      onClick={() => setCharFolderPath('__ROOT__')}
+                      type="button"
+                    >
+                      <span>根目录</span>
+                      <em>{folderCounts.__ROOT__}</em>
+                    </button>
+                  )}
+                </div>
+                <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                  <button
+                    className="gpt-pill-btn"
+                    onClick={() => void reloadCharacterLibrary()}
+                    title="重新扫描公盘 07_角色模板 多级目录"
+                    type="button"
+                  >
+                    <RefreshCw size={12} className={charLoading ? 'spin' : ''} />
+                    刷新
+                  </button>
+                  <button
+                    className="gpt-pill-btn"
+                    onClick={() => void pickCustomLocalCharacter()}
+                    type="button"
+                  >
+                    <FolderOpen size={12} />
+                    本机选图
+                  </button>
+                </div>
               </div>
-              <div style={{ display: 'flex', gap: 6 }}>
-                <button
-                  className="gpt-pill-btn"
-                  onClick={() => void reloadCharacterLibrary()}
-                  title="重新扫描角色模板目录"
-                  type="button"
-                >
-                  <RefreshCw size={12} className={charLoading ? 'spin' : ''} />
-                  刷新
-                </button>
-                <button
-                  className="gpt-pill-btn"
-                  onClick={() => void pickCustomLocalCharacter()}
-                  type="button"
-                >
-                  <FolderOpen size={12} />
-                  本机选图
-                </button>
-              </div>
+
+              {cascadingSubRows.map((row) => (
+                <div className="gpt-char-subbar" key={row.parentPath}>
+                  <span className="gpt-char-sublabel">{row.parentLabel} ▸</span>
+                  <div className="gpt-char-sublist">
+                    <button
+                      className={`gpt-char-subpill ${row.selectedPath === row.parentPath ? 'active' : ''}`}
+                      onClick={() => setCharFolderPath(row.parentPath)}
+                      type="button"
+                    >
+                      <span>全部</span>
+                      <em>{folderCounts[row.parentPath] ?? 0}</em>
+                    </button>
+                    {row.children.map((ch) => (
+                      <button
+                        key={ch.path}
+                        className={`gpt-char-subpill ${row.selectedPath === ch.path ? 'active' : ''}`}
+                        onClick={() => setCharFolderPath(ch.path)}
+                        type="button"
+                      >
+                        <span>{ch.name}</span>
+                        <em>{folderCounts[ch.path] ?? 0}</em>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
             </div>
 
             <div className="gpt-char-grid">
               {charLoading ? (
                 <div style={{ gridColumn: '1 / -1', textAlign: 'center', padding: '48px 0', color: '#71717a', fontSize: 13 }}>
                   <Loader2 size={18} className="spin" style={{ display: 'inline-block', marginRight: 6, verticalAlign: -3 }} />
-                  正在读取角色模板库…
+                  正在扫描多级角色模板库…
                 </div>
               ) : filteredCharAssets.length === 0 ? (
                 <div style={{ gridColumn: '1 / -1', textAlign: 'center', padding: '48px 20px', color: '#71717a', fontSize: 13 }}>
-                  当前分类暂无角色图片，可点击右上角「本机选图」或在「设置」中检查角色模板目录。
+                  {charSearch.trim()
+                    ? `未找到匹配「${charSearch.trim()}」的角色或怪物图片。`
+                    : charFolderPath !== '__ALL__' && charFolderPath !== '__ROOT__'
+                      ? `「${charFolderPath.split('/').join(' / ')}」文件夹当前为空，放入参考图后点右上角「刷新」即可显示。`
+                      : '当前目录暂无角色图片，可点击右上角「本机选图」或在「设置」中检查角色模板目录。'}
                 </div>
               ) : (
                 filteredCharAssets.map((asset) => {
                   const isSel = Boolean(selectedChars[asset.path])
+                  const fp = asset.folderPath ?? ''
+                  const isPixel = fp.includes('像素')
+                  const parts = fp.split('/').filter(Boolean)
+                  const compactBadge =
+                    parts.length === 0
+                      ? '根目录'
+                      : charFolderPath !== '__ALL__' && parts.length > 1
+                        ? parts.slice(1).join('·')
+                        : parts.join('·')
                   return (
                     <div
                       key={asset.path}
@@ -2586,12 +2804,19 @@ export function AiChat({
                           <Check size={12} strokeWidth={2.6} />
                         </span>
                       )}
-                      <img className="gpt-char-thumb" src={asset.thumbDataUrl} alt={asset.name} />
+                      <img
+                        className={`gpt-char-thumb ${isPixel ? 'pixel' : ''}`}
+                        src={asset.thumbDataUrl}
+                        alt={asset.name}
+                        loading="lazy"
+                      />
                       <div className="gpt-char-meta">
                         <span className="gpt-char-name" title={asset.name}>
                           @{asset.name}
                         </span>
-                        <span className="gpt-char-style">{asset.category}</span>
+                        <span className="gpt-char-style" title={asset.category}>
+                          {compactBadge}
+                        </span>
                       </div>
                     </div>
                   )
@@ -2615,6 +2840,14 @@ export function AiChat({
                       <div className="gpt-char-map-row" key={asset.path}>
                         <span className="gpt-char-map-tag">
                           @{asset.name} ({asset.category})
+                          <button
+                            className="gpt-char-map-remove"
+                            onClick={() => toggleSelectChar(asset)}
+                            title="取消选择此角色"
+                            type="button"
+                          >
+                            <X size={11} />
+                          </button>
                         </span>
                         <span className="gpt-char-map-arrow">匹配脚本角色：</span>
                         {!isCustom ? (

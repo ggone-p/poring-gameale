@@ -398,16 +398,37 @@ async function runStream(sessionId, assistantMsgId, modelSlot, systemPrompt) {
   }
 }
 
-async function collectChars(currentDir, relPrefix, depth, out) {
-  if (depth > 3 || out.length >= 100) return
+const FOLDER_SEGMENT_PRIORITY = { 真人: 1, 角色: 2, 像素: 3, 游戏资源: 4, MVP: 5, 宠物: 6, 怪物: 7 }
+function compareSeg(a, b) {
+  const pa = FOLDER_SEGMENT_PRIORITY[a] ?? 99
+  const pb = FOLDER_SEGMENT_PRIORITY[b] ?? 99
+  return pa !== pb ? pa - pb : a.localeCompare(b, 'zh-CN', { numeric: true })
+}
+function comparePaths(a, b) {
+  const pa = a.split('/').filter(Boolean)
+  const pb = b.split('/').filter(Boolean)
+  for (let i = 0; i < Math.min(pa.length, pb.length); i++) {
+    const c = compareSeg(pa[i], pb[i])
+    if (c !== 0) return c
+  }
+  return pa.length - pb.length
+}
+
+async function collectChars(currentDir, relSlash, depth, foldersOut, out) {
+  if (depth > 6 || out.length >= 3000) return
   const entries = await readdir(currentDir, { withFileTypes: true }).catch(() => [])
+  entries.sort((a, b) => compareSeg(a.name, b.name))
   for (const e of entries) {
     if (e.name.startsWith('.')) continue
+    const lower = e.name.toLowerCase()
+    if (lower === 'thumbs.db' || lower === 'desktop.ini') continue
     const full = join(currentDir, e.name)
-    if (e.isFile() && IMAGE_EXTS.has(extname(e.name).toLowerCase())) {
-      out.push({ filePath: full, category: relPrefix || '默认' })
-    } else if (e.isDirectory()) {
-      await collectChars(full, relPrefix ? `${relPrefix} / ${e.name}` : e.name, depth + 1, out)
+    if (e.isDirectory()) {
+      const nextRel = relSlash ? `${relSlash}/${e.name}` : e.name
+      foldersOut.add(nextRel)
+      await collectChars(full, nextRel, depth + 1, foldersOut, out)
+    } else if (e.isFile() && IMAGE_EXTS.has(extname(e.name).toLowerCase())) {
+      out.push({ filePath: full, folderPath: relSlash })
     }
   }
 }
@@ -538,28 +559,45 @@ const server = http.createServer(async (req, res) => {
       }
       return
     }
-    if (url.pathname === '/api/sim/characters') {
+    if (url.pathname === '/api/sim/characters' || url.pathname === '/api/sim/character-library') {
+      const foldersSet = new Set()
       const list = []
-      await collectChars(settings.characterRefDir, '', 0, list)
-      const assets = (
-        await Promise.all(
-          list.map(async (item) => {
-            try {
-              const info = await stat(item.filePath)
-              let thumb = thumbCache.get(item.filePath)?.mtimeMs === info.mtimeMs ? thumbCache.get(item.filePath).url : ''
-              if (!thumb) {
-                const b = await sharp(item.filePath).rotate().resize({ width: 260, height: 260, fit: 'inside' }).webp({ quality: 80 }).toBuffer()
-                thumb = `data:image/webp;base64,${b.toString('base64')}`
-                thumbCache.set(item.filePath, { mtimeMs: info.mtimeMs, url: thumb })
-              }
-              return { path: item.filePath, name: basename(item.filePath, extname(item.filePath)), category: item.category, thumbDataUrl: thumb }
-            } catch {
-              return null
+      await collectChars(settings.characterRefDir, '', 0, foldersSet, list)
+      const assets = new Array(list.length).fill(null)
+      let cursor = 0
+      const worker = async () => {
+        while (true) {
+          const idx = cursor++
+          if (idx >= list.length) break
+          const item = list[idx]
+          try {
+            const info = await stat(item.filePath)
+            let thumb = thumbCache.get(item.filePath)?.mtimeMs === info.mtimeMs ? thumbCache.get(item.filePath).url : ''
+            if (!thumb) {
+              const b = await sharp(item.filePath).rotate().resize({ width: 240, height: 240, fit: 'inside', withoutEnlargement: true }).webp({ quality: 80 }).toBuffer()
+              thumb = `data:image/webp;base64,${b.toString('base64')}`
+              thumbCache.set(item.filePath, { mtimeMs: info.mtimeMs, url: thumb })
             }
-          })
-        )
-      ).filter(Boolean)
-      res.end(JSON.stringify(assets))
+            const category = item.folderPath ? item.folderPath.split('/').join(' / ') : '根目录'
+            assets[idx] = {
+              path: item.filePath,
+              name: basename(item.filePath, extname(item.filePath)),
+              folderPath: item.folderPath,
+              category,
+              thumbDataUrl: thumb
+            }
+          } catch {
+            assets[idx] = null
+          }
+        }
+      }
+      await Promise.all(Array.from({ length: Math.min(8, list.length || 1) }, () => worker()))
+      const cleanAssets = assets.filter(Boolean).sort((a, b) => comparePaths(a.folderPath || '', b.folderPath || '') || a.name.localeCompare(b.name, 'zh-CN', { numeric: true }))
+      if (url.pathname === '/api/sim/character-library') {
+        res.end(JSON.stringify({ rootDir: settings.characterRefDir, folders: Array.from(foldersSet).sort(comparePaths), assets: cleanAssets }))
+      } else {
+        res.end(JSON.stringify(cleanAssets))
+      }
       return
     }
     if (url.pathname === '/api/sim/inspect') {

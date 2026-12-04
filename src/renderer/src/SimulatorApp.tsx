@@ -18,6 +18,7 @@ import {
   DEFAULT_AI_CHAT_SETTINGS,
   assembleAgentSystemPrompt,
   type AiCharacterAsset,
+  type AiCharacterLibraryResponse,
   type AiChatAttachment,
   type AiChatQuotaInfo,
   type AiChatSession,
@@ -133,6 +134,8 @@ export function installWebSimulatorBridge(): void {
     aiChatLoadCustomSkills: async () => [],
     aiChatSaveCustomSkills: async () => undefined,
     aiChatListCharacters: () => postJson<AiCharacterAsset[]>('/api/sim/characters'),
+    aiChatGetCharacterLibrary: () =>
+      postJson<AiCharacterLibraryResponse>('/api/sim/character-library'),
     aiChatPickImages: () => pickFilesViaDom('image/png,image/jpeg,image/webp'),
     aiChatPickFiles: () => pickFilesViaDom('image/*,video/*,.txt,.md,.srt,.csv,.json'),
     aiChatInspectFiles: (paths: string[]) => postJson<AiChatAttachment[]>('/api/sim/inspect', { paths }),

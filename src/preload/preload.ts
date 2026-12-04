@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'ele
 import type { VariantPreview, VariantTarget } from '../shared/aiVariants'
 import type {
   AiCharacterAsset,
+  AiCharacterLibraryResponse,
   AiChatAttachment,
   AiChatQuotaInfo,
   AiChatSession,
@@ -69,6 +70,8 @@ const api = {
     ipcRenderer.invoke('ai-chat:save-custom-skills', skills),
   aiChatListCharacters: (dir?: string): Promise<AiCharacterAsset[]> =>
     ipcRenderer.invoke('ai-chat:list-characters', dir),
+  aiChatGetCharacterLibrary: (dir?: string): Promise<AiCharacterLibraryResponse> =>
+    ipcRenderer.invoke('ai-chat:get-character-library', dir),
   aiChatPickImages: (): Promise<AiChatAttachment[]> => ipcRenderer.invoke('ai-chat:pick-images'),
   aiChatPickFiles: (): Promise<AiChatAttachment[]> => ipcRenderer.invoke('ai-chat:pick-files'),
   aiChatInspectFiles: (paths: string[]): Promise<AiChatAttachment[]> =>

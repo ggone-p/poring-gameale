@@ -18,6 +18,7 @@ import {
   formatSessionDatePrefix,
   isBoilerplateSessionTitle,
   type AiCharacterAsset,
+  type AiCharacterLibraryResponse,
   type AiChatAttachment,
   type AiChatMessage,
   type AiChatModelSlot,
@@ -51,7 +52,8 @@ let harnessInitialized = false
 let sessionsStore: AiChatSession[] = []
 let cachedQuota: AiChatQuotaInfo | null = null
 const sessionAbortControllers = new Map<string, AbortController>()
-const charThumbCache = new Map<string, { mtimeMs: number; thumbDataUrl: string }>()
+const charThumbCache = new Map<string, { mtimeMs: number; size: number; thumbDataUrl: string }>()
+let charThumbDiskLoaded = false
 let syncTimer: NodeJS.Timeout | null = null
 
 function userDataFile(name: string): string {
@@ -975,65 +977,166 @@ async function executeBackgroundRun(
   }
 }
 
-async function collectCharacterFiles(
-  baseDir: string,
-  currentDir: string,
-  relPrefix: string,
-  depth: number,
-  out: Array<{ filePath: string; category: string }>
-): Promise<void> {
-  if (depth > 3 || out.length >= 120) return
-  const entries = await readdir(currentDir, { withFileTypes: true }).catch(() => [])
-  for (const entry of entries) {
-    if (entry.name.startsWith('.')) continue
-    const full = join(currentDir, entry.name)
-    if (entry.isFile() && IMAGE_EXTS.has(extname(entry.name).toLowerCase())) {
-      out.push({ filePath: full, category: relPrefix || '默认' })
-    } else if (entry.isDirectory()) {
-      const nextRel = relPrefix ? `${relPrefix} / ${entry.name}` : entry.name
-      await collectCharacterFiles(baseDir, full, nextRel, depth + 1, out)
+const FOLDER_SEGMENT_PRIORITY: Record<string, number> = {
+  真人: 1,
+  角色: 2,
+  像素: 3,
+  游戏资源: 4,
+  MVP: 5,
+  宠物: 6,
+  怪物: 7
+}
+
+function compareFolderSegments(a: string, b: string): number {
+  const pa = FOLDER_SEGMENT_PRIORITY[a] ?? 99
+  const pb = FOLDER_SEGMENT_PRIORITY[b] ?? 99
+  if (pa !== pb) return pa - pb
+  return a.localeCompare(b, 'zh-CN', { numeric: true })
+}
+
+function compareFolderPaths(a: string, b: string): number {
+  const partsA = a.split('/').filter(Boolean)
+  const partsB = b.split('/').filter(Boolean)
+  const len = Math.min(partsA.length, partsB.length)
+  for (let i = 0; i < len; i++) {
+    const cmp = compareFolderSegments(partsA[i], partsB[i])
+    if (cmp !== 0) return cmp
+  }
+  return partsA.length - partsB.length
+}
+
+async function ensureCharThumbCacheLoaded(): Promise<void> {
+  if (charThumbDiskLoaded) return
+  charThumbDiskLoaded = true
+  const diskObj = await readJsonSafe<
+    Record<string, { mtimeMs: number; size: number; thumbDataUrl: string }>
+  >(userDataFile('ai-char-thumbs-v1.json'), {})
+  for (const [k, v] of Object.entries(diskObj)) {
+    if (v && typeof v.thumbDataUrl === 'string' && v.thumbDataUrl) {
+      charThumbCache.set(k, v)
     }
   }
 }
 
-async function listCharacterAssets(customDir?: string): Promise<AiCharacterAsset[]> {
+async function persistCharThumbCache(): Promise<void> {
+  // Cap persisted entries at 2500 most recent to keep JSON compact
+  const entries = Array.from(charThumbCache.entries()).slice(-2500)
+  const out: Record<string, { mtimeMs: number; size: number; thumbDataUrl: string }> = {}
+  for (const [k, v] of entries) out[k] = v
+  await writeJsonSafe(userDataFile('ai-char-thumbs-v1.json'), out)
+}
+
+async function collectCharacterTree(
+  currentDir: string,
+  relSlashPath: string,
+  depth: number,
+  foldersOut: Set<string>,
+  filesOut: Array<{ filePath: string; folderPath: string }>
+): Promise<void> {
+  if (depth > 6 || filesOut.length >= 3000) return
+  const entries = await readdir(currentDir, { withFileTypes: true }).catch(() => [])
+  entries.sort((a, b) => compareFolderSegments(a.name, b.name))
+  for (const entry of entries) {
+    if (entry.name.startsWith('.')) continue
+    const lower = entry.name.toLowerCase()
+    if (lower === 'thumbs.db' || lower === 'desktop.ini') continue
+    const full = join(currentDir, entry.name)
+    if (entry.isDirectory()) {
+      const nextRel = relSlashPath ? `${relSlashPath}/${entry.name}` : entry.name
+      foldersOut.add(nextRel)
+      await collectCharacterTree(full, nextRel, depth + 1, foldersOut, filesOut)
+    } else if (entry.isFile() && IMAGE_EXTS.has(extname(entry.name).toLowerCase())) {
+      filesOut.push({ filePath: full, folderPath: relSlashPath })
+    }
+  }
+}
+
+async function scanCharacterLibrary(customDir?: string): Promise<AiCharacterLibraryResponse> {
   const settings = await loadSettings()
   const rootDir = (customDir ?? settings.characterRefDir).trim()
-  if (!rootDir) return []
+  if (!rootDir) return { rootDir: '', folders: [], assets: [] }
 
-  const candidates: Array<{ filePath: string; category: string }> = []
-  await collectCharacterFiles(rootDir, rootDir, '', 0, candidates)
-  if (!candidates.length) return []
+  await ensureCharThumbCacheLoaded()
 
-  const results = await Promise.all(
-    candidates.slice(0, 100).map(async (item): Promise<AiCharacterAsset | null> => {
+  const foldersSet = new Set<string>()
+  const candidates: Array<{ filePath: string; folderPath: string }> = []
+  await collectCharacterTree(rootDir, '', 0, foldersSet, candidates)
+
+  const sortedFolders = Array.from(foldersSet).sort(compareFolderPaths)
+  if (!candidates.length) {
+    return { rootDir, folders: sortedFolders, assets: [] }
+  }
+
+  let cacheDirty = false
+  const results: Array<AiCharacterAsset | null> = new Array(candidates.length).fill(null)
+  let cursor = 0
+  const CONCURRENCY = 8
+
+  const worker = async (): Promise<void> => {
+    while (true) {
+      const idx = cursor++
+      if (idx >= candidates.length) break
+      const item = candidates[idx]
       try {
         const info = await stat(item.filePath)
         const cached = charThumbCache.get(item.filePath)
-        let thumbDataUrl = cached && cached.mtimeMs === info.mtimeMs ? cached.thumbDataUrl : ''
+        let thumbDataUrl =
+          cached && cached.mtimeMs === info.mtimeMs && cached.size === info.size
+            ? cached.thumbDataUrl
+            : ''
         if (!thumbDataUrl) {
           const buf = await sharp(item.filePath)
             .rotate()
-            .resize({ width: 280, height: 280, fit: 'inside', withoutEnlargement: true })
-            .webp({ quality: 82 })
+            .resize({ width: 240, height: 240, fit: 'inside', withoutEnlargement: true })
+            .webp({ quality: 80 })
             .toBuffer()
           thumbDataUrl = `data:image/webp;base64,${buf.toString('base64')}`
-          charThumbCache.set(item.filePath, { mtimeMs: info.mtimeMs, thumbDataUrl })
+          charThumbCache.set(item.filePath, {
+            mtimeMs: info.mtimeMs,
+            size: info.size,
+            thumbDataUrl
+          })
+          cacheDirty = true
         }
         const cleanName = basename(item.filePath, extname(item.filePath)).trim()
-        return {
+        const category = item.folderPath
+          ? item.folderPath.split('/').join(' / ')
+          : '根目录'
+        results[idx] = {
           path: item.filePath,
           name: cleanName,
-          category: item.category,
+          folderPath: item.folderPath,
+          category,
           thumbDataUrl
         }
       } catch {
-        return null
+        results[idx] = null
       }
-    })
+    }
+  }
+
+  await Promise.all(
+    Array.from({ length: Math.min(CONCURRENCY, candidates.length) }, () => worker())
   )
 
-  return results.filter((r): r is AiCharacterAsset => r !== null)
+  if (cacheDirty) {
+    void persistCharThumbCache()
+  }
+
+  const assets = results
+    .filter((r): r is AiCharacterAsset => r !== null)
+    .sort((a, b) => {
+      const folderCmp = compareFolderPaths(a.folderPath || '', b.folderPath || '')
+      if (folderCmp !== 0) return folderCmp
+      return a.name.localeCompare(b.name, 'zh-CN', { numeric: true })
+    })
+
+  return { rootDir, folders: sortedFolders, assets }
+}
+
+async function listCharacterAssets(customDir?: string): Promise<AiCharacterAsset[]> {
+  const lib = await scanCharacterLibrary(customDir)
+  return lib.assets
 }
 
 export function registerAiChatHandlers(): void {
@@ -1234,6 +1337,9 @@ export function registerAiChatHandlers(): void {
   })
 
   ipcMain.handle('ai-chat:list-characters', (_, customDir?: string) => listCharacterAssets(customDir))
+  ipcMain.handle('ai-chat:get-character-library', (_, customDir?: string) =>
+    scanCharacterLibrary(customDir)
+  )
 
   ipcMain.handle('ai-chat:pick-images', async () => {
     const result = await dialog.showOpenDialog({

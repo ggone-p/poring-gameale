@@ -44,8 +44,18 @@ export interface AiChatAttachment {
 export interface AiCharacterAsset {
   path: string
   name: string
+  /** Slash-separated relative folder path, e.g. '真人' or '游戏资源/MVP' ('' for root files) */
+  folderPath?: string
+  /** Human-readable category path, e.g. '真人' or '游戏资源 / MVP' */
   category: string
   thumbDataUrl: string
+}
+
+export interface AiCharacterLibraryResponse {
+  rootDir: string
+  /** All discovered relative folder paths (slash-separated, including empty folders), sorted naturally */
+  folders: string[]
+  assets: AiCharacterAsset[]
 }
 
 export type AiMessageStatus = 'thinking' | 'streaming' | 'done' | 'stopped' | 'error'
